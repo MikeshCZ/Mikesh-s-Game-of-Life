@@ -135,6 +135,7 @@ struct DevOptions
   std::string view;       // view from: front, back, left, right, top, ...
   Vector2 pivotClick{ -1.0f, -1.0f }; // middle click here after 1 second
   bool doubleClick = false;           // middle double click after 2 seconds
+  Vector3 zoomAt{ -1.0f, -1.0f, 1.0f }; // 2D: zoom by z at screen x, y after 1 s
   Vector2 cubeMouse{ -1.0f, -1.0f };  // pretend the mouse is here: 0..1
                                       // across the view cube
 };
@@ -207,6 +208,12 @@ ParseArguments (int argc, char **argv)
         }
       else if (arg == "--double-click")
         o.doubleClick = true;
+      else if (arg == "--zoom-at" && i + 3 < argc)
+        {
+          o.zoomAt.x = static_cast<float> (std::atof (argv[++i]));
+          o.zoomAt.y = static_cast<float> (std::atof (argv[++i]));
+          o.zoomAt.z = static_cast<float> (std::atof (argv[++i]));
+        }
       else if (arg == "--cube-mouse" && i + 2 < argc)
         {
           o.cubeMouse.x = static_cast<float> (std::atof (argv[++i]));
@@ -751,6 +758,11 @@ main (int argc, char **argv)
         {
           camera.SetPivot (pickPivot (dev.pivotClick, viewBefore));
           dev.pivotClick = { -1.0f, -1.0f };
+        }
+      if (dev.zoomAt.x >= 0.0f && elapsed > 1.0f)
+        {
+          camera.ZoomPlanar (dev.zoomAt.z, { dev.zoomAt.x, dev.zoomAt.y });
+          dev.zoomAt.x = -1.0f;
         }
       if (dev.doubleClick && elapsed > 2.0f)
         {

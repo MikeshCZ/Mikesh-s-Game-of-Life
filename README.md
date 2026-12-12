@@ -158,7 +158,7 @@ Press `F1` in the game for this list and `Esc` for the control panel.
 | `V` | Orbit camera / free flight / cinematic flythrough |
 | `Right mouse` | Look around / rotate the orbit |
 | `Middle mouse` | Pan the orbit; a click (without dragging) makes the point under the mouse the new pivot: the camera stays and turns to it (the orthographic view slides), rotating and zooming then go around it; a double click goes back to the middle of the cube |
-| `Mouse wheel` | Zoom / flight speed |
+| `Mouse wheel` | Zoom |
 | `W` `A` `S` `D`, `E` `Q` | Fly, up and down (`Shift` faster, `Ctrl` slower) |
 | `O` | Automatic rotation (orbit) |
 | `H` | Reset the camera |
@@ -177,7 +177,7 @@ Press `F1` in the game for this list and `Esc` for the control panel.
 | `Esc` | Control panel |
 | `F10` | Exit |
 
-**2D game.** `2` (or *2D GAME* in the SIM tab of the control panel) squeezes the cube into a single horizontal layer of cells lying on the pedestal: the classic Game of Life, with its own set of rules (Conway's Life by default, HighLife, Day & Night, Seeds, Brian's Brain, ...) and at most 8 neighbours. The camera looks straight down at it in an orthographic view and doesn't move; drawing cells works as in 3D. `3` goes back to the cube. Switching keeps the middle horizontal layer: the plane goes into the middle of the cube and the other way round. Each mode remembers its own rule (`rule` and `rule2D` in config.ini, `mode2D` for the mode).
+**2D game.** `2` (or *2D GAME* in the SIM tab of the control panel) squeezes the cube into a single horizontal layer of cells lying on the pedestal: the classic Game of Life, with its own set of rules (Conway's Life by default, HighLife, Day & Night, Seeds, Brian's Brain, ...) and at most 8 neighbours. The camera looks straight down at it in an orthographic view and doesn't turn or pan; the mouse wheel zooms in towards the mouse (zoomed out fully, the whole layer is in view again). Drawing cells works as in 3D. `3` goes back to the cube. Switching keeps the middle horizontal layer: the plane goes into the middle of the cube and the other way round. Each mode remembers its own rule (`rule` and `rule2D` in config.ini, `mode2D` for the mode).
 
 The orthographic view can't be zoomed out so far that it shows anything outside the hall (from high up it looks in through the ceiling).
 
@@ -235,6 +235,7 @@ Mostly for testing and making pictures:
 | `--pivot-click X Y`, `--cube-mouse U V` | Middle click at screen point X, Y after one second / pretend the mouse is over the view cube (U, V from 0 to 1) |
 | `--double-click` | Middle double click (back to the middle of the cube) after two seconds |
 | `--2d`, `--toggle-2d S` | Start in the 2D game / switch between 3D and 2D after S seconds |
+| `--zoom-at X Y F` | 2D game: zoom by F at screen point X, Y after one second (like the mouse wheel) |
 | `--seed N`, `--stop-at G` | Same random fill every time / pause at generation G (repeatable pictures) |
 
 ## Credits

@@ -16,7 +16,7 @@ enum class ViewMode
 //        TakePivotClick), a middle double click goes back to the middle of
 //        the scene. Optionally with an orthographic projection.
 // Fly:   hold the right mouse button to look around, WASD to move, E/Q up
-//        and down, Shift faster, Ctrl slower, mouse wheel changes the speed.
+//        and down, Shift faster, Ctrl slower (a fixed speed otherwise).
 // Cinematic: follows a looping spline; moving or looking around takes over
 //        in free flight.
 class CameraController
@@ -52,9 +52,13 @@ public:
   }
 
   // The 2D game: the camera looks straight down at the layer (center) in an
-  // orthographic view and doesn't move at all. Switching resets the view.
+  // orthographic view; it doesn't turn or pan, the wheel zooms in towards
+  // the mouse. Switching resets the view.
   void SetPlanar (bool enabled, Vector3 center = { 0, 0, 0 });
   bool Planar () const { return planar; }
+  // The 2D game: zoom by a factor (> 1 = in), the point of the layer under
+  // screenPoint stays in place (the mouse wheel does this)
+  void ZoomPlanar (float factor, Vector2 screenPoint);
   bool AutoRotate () const { return autoRotate; }
 
   // True while the right mouse button controls the view
@@ -103,7 +107,6 @@ public:
     pitch = newPitch;
   }
 
-  float FlySpeed () const { return flySpeed; }
   void SetMouseSensitivity (float s) { sensitivity = s; }
   void SetInvertY (bool invert) { invertY = invert; }
   // The room: an orthographic view is never zoomed out so far that it shows
@@ -144,6 +147,10 @@ private:
   Vector3 OrthoEye () const;
   // How far behind the pivot the orthographic camera sits
   float OrthoEyeDistance () const;
+  // The 2D game: view height showing the whole layer, keeping the view
+  // within the whole view
+  float PlanarBaseHeight () const;
+  void ClampPlanarView ();
   // Smooth move of the orbit to a new pose
   // (also moves the pivot to the middle of the screen)
   void StartAnimation (float newYaw, float newPitch, Vector3 newPivot,
@@ -158,8 +165,7 @@ private:
   void BuildCinematicPath ();
   // Leave a camera pose that is not orbit / fly (yaw, pitch and position)
   void AdoptPose (Vector3 eye, Vector3 target);
-  void UpdateFly (float dt, Vector2 mouseDelta, float wheel, bool mouse,
-                  bool keyboard);
+  void UpdateFly (float dt, Vector2 mouseDelta, bool keyboard);
 
   ViewMode mode = ViewMode::Orbit;
   Vector3 sceneCenter{ 0, 0, 0 };
@@ -182,7 +188,7 @@ private:
   // Fly
   Vector3 position{ 0, 0, 0 };
   Vector3 velocity{ 0, 0, 0 };
-  float flySpeed = 10.0f;
+  float flySpeed = 10.0f; // world units per second (from the scene size)
 
   // Cinematic path
   std::vector<Vector3> pathEyes;
@@ -213,6 +219,7 @@ private:
   bool orthographic = false;
   bool planar = false;
   Vector3 planarCenter{ 0, 0, 0 };
+  float planarZoom = 1.0f; // 1 = the whole layer
   float aspect = 16.0f / 9.0f;
   bool hasHall = false;
   Vector3 hallMin{ 0, 0, 0 };

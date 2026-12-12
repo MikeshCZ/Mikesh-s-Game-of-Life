@@ -70,7 +70,7 @@ const char *HelpRight[] = {
   "[RIGHT MOUSE]  Look around / rotate",
   "[MIDDLE MOUSE]  Pan, click: new pivot,",
   "  double click: back to the cube",
-  "[WHEEL]  Zoom / flight speed",
+  "[WHEEL]  Zoom",
   "[W A S D]  Fly, [E] [Q] up / down",
   "[SHIFT] / [CTRL]  Faster / slower",
   "[O]  Auto rotation, [H] reset view",
@@ -306,6 +306,10 @@ Ui::DrawHud (const UiState &state, const UiInfo &info)
     std::snprintf (grid, sizeof (grid), "2D %dx%d", world.Size (), world.Size ());
   else
     std::snprintf (grid, sizeof (grid), "%d^3", world.Size ());
+  const char *cameraExtra = info.camera->AutoRotate ()
+                                    && info.camera->Mode () == ViewMode::Orbit
+                                ? " (AUTO)"
+                                : "";
   char status[320];
   std::snprintf (status, sizeof (status),
                  "RULE %s  %s   |   GRID %s   |   CAMERA %s%s   |   %s%s   |"
@@ -317,10 +321,7 @@ Ui::DrawHud (const UiState &state, const UiInfo &info)
                                                               : "CINEMATIC")
                  : info.camera->UsesOrthographic () ? "ORBIT ORTHO"
                                                     : "ORBIT",
-                 info.camera->AutoRotate ()
-                         && info.camera->Mode () == ViewMode::Orbit
-                     ? " (AUTO)"
-                     : "",
+                 cameraExtra,
                  FilterName (world.Filter ()),
                  state.xray && !state.planar ? " X-RAY" : "",
                  SectionName (world.GetSection ()).c_str (),

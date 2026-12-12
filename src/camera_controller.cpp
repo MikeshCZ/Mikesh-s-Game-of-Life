@@ -17,6 +17,8 @@ constexpr float DefaultDistance = 1.9f;
 // The 2D game: size of the view of the layer from above, relative to the
 // scene size (the layer and its frame with a small margin)
 constexpr float PlanarViewSize = 1.15f;
+constexpr float PlanarMaxZoom = 16.0f;  // 1 = the whole layer
+constexpr float PlanarZoomStep = 1.15f; // per notch of the wheel
 
 
 // Does the ray from o along d (t >= 0) pass through the box?
@@ -171,6 +173,7 @@ CameraController::ResetView ()
     {
       pivot = planarCenter;
       distance = sceneSize; // (the view size is fixed, see OrthoHeight)
+      planarZoom = 1.0f;
     }
   autoRotate = autoRotate && !planar;
   velocity = { 0, 0, 0 };
@@ -330,7 +333,7 @@ CameraController::OrthoHeight () const
   // The 2D game: the whole layer with its frame, also in narrow (portrait)
   // windows, whatever the field of view
   if (planar)
-    wanted = sceneSize * PlanarViewSize * std::max (1.0f, 1.0f / aspect);
+    return PlanarBaseHeight () / planarZoom;
   if (!hasHall)
     return wanted;
   // The rays of an orthographic view start on the rectangle around the eye.
@@ -523,6 +526,51 @@ CameraController::SetPivot (Vector3 point)
   turnEye = camera.position;
 }
 
+float
+CameraController::PlanarBaseHeight () const
+{
+  // The whole layer with its frame, also in narrow (portrait) windows,
+  // whatever the field of view
+  return sceneSize * PlanarViewSize * std::max (1.0f, 1.0f / aspect);
+}
+
+void
+CameraController::ZoomPlanar (float factor, Vector2 screenPoint)
+{
+  const float oldHeight = OrthoHeight ();
+  const float newZoom = std::clamp (planarZoom * factor, 1.0f, PlanarMaxZoom);
+  if (newZoom == planarZoom)
+    return;
+  // The point of the layer under the mouse (the view looks straight down)
+  const float w = static_cast<float> (std::max (GetScreenWidth (), 1));
+  const float h = static_cast<float> (std::max (GetScreenHeight (), 1));
+  const float u = screenPoint.x / w * 2.0f - 1.0f;
+  const float v = 1.0f - screenPoint.y / h * 2.0f;
+  const float halfHeight = 0.5f * oldHeight;
+  const Vector3 point = Vector3Add (
+      pivot, Vector3Add (Vector3Scale (Right (), u * halfHeight * aspect),
+                         Vector3Scale (Up (), v * halfHeight)));
+  planarZoom = newZoom;
+  // ... stays where it is on the screen
+  const float scale = OrthoHeight () / oldHeight;
+  pivot = Vector3Subtract (point,
+                           Vector3Scale (Vector3Subtract (point, pivot), scale));
+  ClampPlanarView ();
+}
+
+void
+CameraController::ClampPlanarView ()
+{
+  // Never beyond what the whole view shows (zoomed out fully: centered)
+  const float base = PlanarBaseHeight ();
+  const float height = OrthoHeight ();
+  const float maxX = 0.5f * (base - height) * aspect;
+  const float maxZ = 0.5f * (base - height);
+  pivot.x = std::clamp (pivot.x, planarCenter.x - maxX, planarCenter.x + maxX);
+  pivot.z = std::clamp (pivot.z, planarCenter.z - maxZ, planarCenter.z + maxZ);
+  pivot.y = planarCenter.y;
+}
+
 void
 CameraController::SetPlanar (bool enabled, Vector3 center)
 {
@@ -688,12 +736,17 @@ void
 CameraController::Update (float dt, bool mouseAllowed, bool keyboardAllowed,
                           bool wheelAllowed)
 {
-  // The camera of the 2D game doesn't move at all
+  // The camera of the 2D game doesn't turn or pan, the wheel only zooms in
+  // towards the mouse
   if (planar)
     {
       looking = panning = middleDown = animating = false;
       pivotClick = false;
       markerTime = 0.0f;
+      float wheel = (mouseAllowed && wheelAllowed) ? GetMouseWheelMove () : 0.0f;
+      if (wheel != 0.0f)
+        ZoomPlanar (std::pow (PlanarZoomStep, wheel), GetMousePosition ());
+      ClampPlanarView (); // (also after the window changed its shape)
       return;
     }
   // Right mouse button grabs the mouse for looking around / orbiting
@@ -794,7 +847,7 @@ CameraController::Update (float dt, bool mouseAllowed, bool keyboardAllowed,
     }
   else
     {
-      UpdateFly (dt, mouseDelta, wheel, mouseAllowed, keyboardAllowed);
+      UpdateFly (dt, mouseDelta, keyboardAllowed);
     }
 }
 
@@ -851,22 +904,14 @@ CameraController::UpdateOrbit (float dt, Vector2 mouseDelta, float wheel,
 }
 
 void
-CameraController::UpdateFly (float dt, Vector2 mouseDelta, float wheel,
-                             bool mouse, bool keyboard)
+CameraController::UpdateFly (float dt, Vector2 mouseDelta, bool keyboard)
 {
-  (void)mouse;
   if (looking)
     {
       float ySign = invertY ? -1.0f : 1.0f;
       yaw += mouseDelta.x * LookSpeed * sensitivity;
       pitch -= mouseDelta.y * LookSpeed * sensitivity * ySign;
       pitch = std::clamp (pitch, -MaxPitch, MaxPitch);
-    }
-
-  if (wheel != 0.0f)
-    {
-      flySpeed *= std::pow (1.2f, wheel);
-      flySpeed = std::clamp (flySpeed, sceneSize * 0.01f, sceneSize * 5.0f);
     }
 
   Vector3 forward = Forward ();
