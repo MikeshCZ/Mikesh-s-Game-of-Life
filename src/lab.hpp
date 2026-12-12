@@ -56,6 +56,10 @@ public:
   // Inner bounds of the hall (for keeping the camera inside)
   Vector3 BoundsMin () const { return boundsMin; }
   Vector3 BoundsMax () const { return boundsMax; }
+  // Sphere inscribed in the hall (touching the pillars of the walls, the
+  // floor and ceiling cut it off), for limiting the orbit camera
+  Vector3 SphereCenter () const;
+  float SphereRadius () const;
 
 private:
   Mesh mesh{};      // everything except the floor

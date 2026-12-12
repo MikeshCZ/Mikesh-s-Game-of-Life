@@ -5,6 +5,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "raygui.h"
@@ -13,6 +14,24 @@ namespace
 {
 const float Speeds[] = { 0.5f, 1, 2, 3, 5, 8, 10, 15, 20, 30, 45, 60, 0 };
 constexpr int SpeedCount = sizeof (Speeds) / sizeof (Speeds[0]);
+
+// Frame rate limits of the panel, 0 = no limit (vsync still applies)
+const int FpsSteps[] = { 30, 60, 72, 90, 120, 144, 165, 240, 0 };
+constexpr int FpsStepCount = sizeof (FpsSteps) / sizeof (FpsSteps[0]);
+
+int
+ClosestFpsStep (int fps)
+{
+  if (fps <= 0)
+    return FpsStepCount - 1;
+  int best = 0;
+  for (int i = 0; i < FpsStepCount - 1; i++)
+    {
+      if (std::abs (FpsSteps[i] - fps) < std::abs (FpsSteps[best] - fps))
+        best = i;
+    }
+  return best;
+}
 
 const char *GameName = "MIKESH'S GAME OF LIFE 3D";
 
@@ -434,9 +453,9 @@ Ui::DrawSimTab (Layout &l, UiState &state, const UiInfo &info,
   Heading (l, "RANDOM FILL");
   char text[32];
   std::snprintf (text, sizeof (text), "%.0f %%", state.fillCore * 100.0f);
-  SliderRow (l, "CORE SIZE", &state.fillCore, 0.02f, 1.0f, text);
+  SliderRow (l, "CORE SIZE", &state.fillCore, Ranges::RandomCore, text);
   std::snprintf (text, sizeof (text), "%.0f %%", state.fillDensity * 100.0f);
-  SliderRow (l, "DENSITY", &state.fillDensity, 0.0f, 1.0f, text);
+  SliderRow (l, "DENSITY", &state.fillDensity, Ranges::RandomDensity, text);
 
   Heading (l, "GRID");
   float size = static_cast<float> (state.gridSize);
@@ -663,6 +682,12 @@ Ui::DrawViewTab (Layout &l, UiState &state, Settings &settings,
   if (GuiButton ({ r.x + r.width - 140.0f, r.y, 140.0f, r.height },
                  "#211#RESET VIEW"))
     actions.resetCamera = true;
+  char text[32];
+  std::snprintf (text, sizeof (text), "%.2f", settings.mouseSensitivity);
+  SliderRow (l, "MOUSE SPEED", &settings.mouseSensitivity,
+             Ranges::MouseSensitivity, text);
+  r = l.Row (22.0f);
+  GuiCheckBox ({ r.x, r.y + 3, 16, 16 }, "INVERT MOUSE Y", &settings.invertMouseY);
 
   Heading (l, "SHOW");
   r = l.Row (24.0f);
@@ -676,9 +701,8 @@ Ui::DrawViewTab (Layout &l, UiState &state, Settings &settings,
     }
   r = l.Row (24.0f);
   GuiCheckBox ({ r.x, r.y + 4, 16, 16 }, "X-RAY", &state.xray);
-  char text[32];
   std::snprintf (text, sizeof (text), "%.2f", settings.xrayStrength);
-  SliderRow (l, "X-RAY GLOW", &settings.xrayStrength, 0.05f, 1.5f, text);
+  SliderRow (l, "X-RAY GLOW", &settings.xrayStrength, Ranges::Xray, text);
 
   Heading (l, "SECTION");
   r = l.Row (24.0f);
@@ -713,7 +737,7 @@ Ui::DrawViewTab (Layout &l, UiState &state, Settings &settings,
 
   Heading (l, "CELLS");
   std::snprintf (text, sizeof (text), "%.0f %%", settings.cellGap * 100.0f);
-  if (SliderRow (l, "GAP", &settings.cellGap, 0.0f, 0.45f, text))
+  if (SliderRow (l, "GAP", &settings.cellGap, Ranges::CellGap, text))
     {
       if (settings.cellGap < 0.01f)
         settings.cellGap = 0.0f;
@@ -728,23 +752,26 @@ Ui::DrawGfxTab (Layout &l, UiState &state, Settings &settings,
   char text[32];
   Heading (l, "LIGHT");
   std::snprintf (text, sizeof (text), "%.2f", settings.bloomStrength);
-  SliderRow (l, "BLOOM", &settings.bloomStrength, 0.0f, 0.5f, text);
+  SliderRow (l, "BLOOM", &settings.bloomStrength, Ranges::Bloom, text);
   std::snprintf (text, sizeof (text), "%.2f", settings.exposure);
-  SliderRow (l, "EXPOSURE", &settings.exposure, 0.2f, 4.0f, text);
+  SliderRow (l, "EXPOSURE", &settings.exposure, Ranges::Exposure, text);
   std::snprintf (text, sizeof (text), "%.1f", settings.cellLightStrength);
-  if (SliderRow (l, "CELL LIGHT", &settings.cellLightStrength, 0.0f, 5.0f, text))
+  if (SliderRow (l, "CELL LIGHT", &settings.cellLightStrength, Ranges::CellLight,
+                 text))
     actions.cellLightChanged = true;
   std::snprintf (text, sizeof (text), "%.1f", settings.labLightStrength);
-  if (SliderRow (l, "LAB LIGHT", &settings.labLightStrength, 0.0f, 4.0f, text))
+  if (SliderRow (l, "LAB LIGHT", &settings.labLightStrength, Ranges::LabLight,
+                 text))
     actions.labLightChanged = true;
   float fog = settings.fogDensity * 1000.0f;
   std::snprintf (text, sizeof (text), "%.2f", fog);
-  if (SliderRow (l, "FOG", &fog, 0.0f, 4.0f, text))
+  if (SliderRow (l, "FOG", &fog, Ranges::Fog.min * 1000.0f,
+                 Ranges::Fog.max * 1000.0f, text))
     settings.fogDensity = fog / 1000.0f;
 
   Heading (l, "QUALITY");
   std::snprintf (text, sizeof (text), "%.0f %%", settings.renderScale * 100.0f);
-  SliderRow (l, "RESOLUTION", &settings.renderScale, 0.5f, 1.0f, text);
+  SliderRow (l, "RESOLUTION", &settings.renderScale, Ranges::RenderScale, text);
   Rectangle r = l.Row (22.0f);
   GuiCheckBox ({ r.x, r.y + 3, 16, 16 }, "FLOOR REFLECTIONS", &settings.reflections);
   r = l.Row (22.0f);
@@ -758,17 +785,38 @@ Ui::DrawGfxTab (Layout &l, UiState &state, Settings &settings,
       actions.transitionsChanged = true;
     }
 
-  Heading (l, "WINDOW AND SOUND");
+  Heading (l, "DISPLAY AND SOUND");
+  std::snprintf (text, sizeof (text), "%.0f DEG", settings.fov);
+  SliderRow (l, "FIELD OF VIEW", &settings.fov, Ranges::Fov, text);
+  // The limit moves in steps; a value from config.ini that is not one of
+  // them stays until the slider is moved
+  const int fpsStep = ClosestFpsStep (settings.fps);
+  float fpsIndex = static_cast<float> (fpsStep);
+  const std::string fpsText
+      = settings.fps == 0 ? "NONE" : std::to_string (settings.fps);
+  if (SliderRow (l, "FPS LIMIT", &fpsIndex, 0.0f,
+                 static_cast<float> (FpsStepCount - 1), fpsText))
+    {
+      int index = std::clamp (static_cast<int> (std::lround (fpsIndex)), 0,
+                              FpsStepCount - 1);
+      if (index != fpsStep)
+        {
+          settings.fps = FpsSteps[index];
+          actions.fpsChanged = true;
+        }
+    }
+  r = l.Row (22.0f);
+  bool fullscreen = state.fullscreen;
+  GuiCheckBox ({ r.x, r.y + 3, 16, 16 }, "FULLSCREEN", &fullscreen);
+  if (fullscreen != state.fullscreen)
+    actions.fullscreenChanged = true;
   r = l.Row (22.0f);
   bool music = state.music;
   GuiCheckBox ({ r.x, r.y + 3, 16, 16 }, "MUSIC", &music);
   if (music != state.music)
     actions.musicChanged = true;
   r = l.Row (22.0f);
-  bool fullscreen = state.fullscreen;
-  GuiCheckBox ({ r.x, r.y + 3, 16, 16 }, "FULLSCREEN", &fullscreen);
-  if (fullscreen != state.fullscreen)
-    actions.fullscreenChanged = true;
+  GuiCheckBox ({ r.x, r.y + 3, 16, 16 }, "PLAY INTRO AT START", &settings.playIntro);
 
   l.y += 8.0f;
   r = l.Row (30.0f);

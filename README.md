@@ -187,7 +187,7 @@ When the grid is empty, new cells are drawn on the section plane (if a section i
 
 ## Config file
 
-The start-up settings live in `config.ini` next to the executable (`bin/Debug` or `bin/Release`). The file is created on the first start and new keys are added automatically. `SAVE SETTINGS` in the GFX tab writes the current state into it.
+The start-up settings live in `config.ini` next to the executable (`bin/Debug` or `bin/Release`). The file is created on the first start and new keys are added automatically. `SAVE SETTINGS` in the GFX tab writes the current state into it. Values outside the allowed range are clamped when the game starts; the ranges are the same as the sliders in the control panel. `width`, `height`, `vsync` and `msaa` can only be set in the file.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -198,16 +198,17 @@ The start-up settings live in `config.ini` next to the executable (`bin/Debug` o
 | `gridSize` | 128 | Cells along one edge of the cube (16 - 256) |
 | `rule` | `4/4/5/M` | Rule at start-up |
 | `wrapEdges` | false | Cells on opposite faces of the cube are neighbours |
-| `simSpeed` | 10 | Generations per second, 0 = as fast as possible |
+| `simSpeed` | 10 | Generations per second (up to 60, rounded to the nearest panel step), 0 = as fast as possible |
 | `randomCore`, `randomDensity` | 0.35, 0.35 | Random fill for rules that are not presets |
-| `renderScale` | 1 | Internal resolution (0.5 - 1), lower it for more speed |
-| `bloomStrength`, `exposure` | 0.12, 1 | Glow and brightness |
+| `renderScale` | 1 | Internal resolution (0.25 - 1), lower it for more speed |
+| `bloomStrength`, `exposure` | 0.12, 1 | Glow (0 - 0.5) and brightness (0.2 - 4) |
 | `fxaa`, `transitions`, `reflections` | true | Anti-aliasing, smooth transitions, floor reflections |
-| `fogDensity` | 0.0005 | Volumetric fog, 0 = off |
-| `cellLightStrength`, `labLightStrength` | 1, 1 | Light of the cells and of the lab's ceiling lights |
-| `xrayStrength` | 0.35 | Brightness of the x-ray view |
+| `fogDensity` | 0.0005 | Volumetric fog (0 - 0.004), 0 = off |
+| `cellLightStrength`, `labLightStrength` | 1, 1 | Light of the cells (0 - 5) and of the lab's ceiling lights (0 - 4) |
+| `xrayStrength` | 0.35 | Brightness of the x-ray view (0.05 - 1.5) |
 | `cellGap` | 0 | Gap between cells (0 - 0.45) |
-| `mouseSensitivity`, `invertMouseY` | 1, false | Mouse look |
+| `mouseSensitivity`, `invertMouseY` | 1, false | Mouse look (sensitivity 0.1 - 5) |
+| `fov` | 60 | Vertical field of view in degrees (30 - 110) |
 
 If the game runs slowly with a large grid, lower `renderScale` or turn off `reflections`.
 

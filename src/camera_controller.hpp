@@ -27,6 +27,10 @@ public:
   void ResetView ();
   // Keep the camera inside this box (e.g. the walls of the hall)
   void SetBounds (Vector3 min, Vector3 max);
+  // Keep the orbiting eye inside this sphere as well (the sphere inscribed
+  // in the hall, so zooming out never ends up behind the pillars in the
+  // corners)
+  void SetOrbitSphere (Vector3 center, float radius);
 
   // Read input and move the camera. With mouseAllowed == false the mouse is
   // ignored (e.g. when it hovers over the GUI), keyboardAllowed likewise.
@@ -57,6 +61,8 @@ public:
   float FlySpeed () const { return flySpeed; }
   void SetMouseSensitivity (float s) { sensitivity = s; }
   void SetInvertY (bool invert) { invertY = invert; }
+  // Vertical field of view in degrees (the cinematic flight uses a bit less)
+  void SetFov (float degrees) { fovy = degrees; }
 
   Camera3D GetCamera () const;
   Vector3 Position () const;
@@ -65,6 +71,8 @@ public:
 private:
   // Orbit distance shortened so the eye stays inside the bounds
   float EffectiveDistance () const;
+  // Nearest point inside the orbit sphere
+  Vector3 ClampToSphere (Vector3 point) const;
   void UpdateOrbit (float dt, Vector2 mouseDelta, float wheel, bool mouse);
   void UpdateCinematic (float dt, bool mouse, bool keyboard);
   // Point of the cinematic path at the given distance along it
@@ -108,6 +116,9 @@ private:
   bool hasBounds = false;
   Vector3 boundsMin{ 0, 0, 0 };
   Vector3 boundsMax{ 0, 0, 0 };
+  bool hasSphere = false;
+  Vector3 sphereCenter{ 0, 0, 0 };
+  float sphereRadius = 0.0f;
 
   float fovy = 60.0f;
   float sensitivity = 1.0f;

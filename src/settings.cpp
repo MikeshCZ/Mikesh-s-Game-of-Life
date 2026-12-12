@@ -44,18 +44,22 @@ Settings::Validate ()
   height = std::clamp (height, 360, 4320);
   fps = std::clamp (fps, 0, 1000);
   gridSize = std::clamp (gridSize, Automaton::MinSize, Automaton::MaxSize);
-  simSpeed = std::clamp (simSpeed, 0.0f, 240.0f);
-  randomCore = std::clamp (randomCore, 0.02f, 1.0f);
-  randomDensity = std::clamp (randomDensity, 0.0f, 1.0f);
-  renderScale = std::clamp (renderScale, 0.25f, 1.0f);
-  bloomStrength = std::clamp (bloomStrength, 0.0f, 1.0f);
-  exposure = std::clamp (exposure, 0.05f, 20.0f);
-  xrayStrength = std::clamp (xrayStrength, 0.01f, 5.0f);
-  fogDensity = std::clamp (fogDensity, 0.0f, 0.05f);
-  cellLightStrength = std::clamp (cellLightStrength, 0.0f, 20.0f);
-  labLightStrength = std::clamp (labLightStrength, 0.0f, 20.0f);
-  cellGap = std::clamp (cellGap, 0.0f, 0.45f);
-  mouseSensitivity = std::clamp (mouseSensitivity, 0.05f, 10.0f);
+  simSpeed = std::clamp (simSpeed, 0.0f, 60.0f); // fastest step of the UI
+  auto clamp = [] (float &value, SettingRange range) {
+    value = std::clamp (value, range.min, range.max);
+  };
+  clamp (randomCore, Ranges::RandomCore);
+  clamp (randomDensity, Ranges::RandomDensity);
+  clamp (renderScale, Ranges::RenderScale);
+  clamp (bloomStrength, Ranges::Bloom);
+  clamp (exposure, Ranges::Exposure);
+  clamp (xrayStrength, Ranges::Xray);
+  clamp (fogDensity, Ranges::Fog);
+  clamp (cellLightStrength, Ranges::CellLight);
+  clamp (labLightStrength, Ranges::LabLight);
+  clamp (cellGap, Ranges::CellGap);
+  clamp (mouseSensitivity, Ranges::MouseSensitivity);
+  clamp (fov, Ranges::Fov);
 
   Rule parsed;
   if (!Rule::Parse (rule, parsed))
@@ -110,6 +114,7 @@ Settings::SaveSettings (const std::string &filename) const
   file << "cellGap: " << cellGap << "\n";
   file << "mouseSensitivity: " << mouseSensitivity << "\n";
   file << "invertMouseY: " << b (invertMouseY) << "\n";
+  file << "fov: " << fov << "\n";
 }
 
 bool
@@ -192,6 +197,8 @@ Settings::LoadSettings (const std::string &filename)
             mouseSensitivity = std::stof (value);
           else if (key == "invertMouseY")
             invertMouseY = ToBool (value);
+          else if (key == "fov")
+            fov = std::stof (value);
           // Unknown keys (e.g. from the old 2D version) are ignored
         }
       catch (...)

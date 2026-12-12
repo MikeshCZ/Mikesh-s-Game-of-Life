@@ -31,6 +31,7 @@ Mat (unsigned char r, unsigned char g, unsigned char b, MaterialId id)
 // Hall layout (world units)
 constexpr float HallHalf = 95.0f;
 constexpr float CeilingHeight = 72.0f;
+constexpr float PillarDepth = 2.4f; // how far the wall pillars stick out
 
 // Collects triangles and turns them into a raylib mesh
 struct MeshBuilder
@@ -201,7 +202,7 @@ BuildLab (MeshBuilder &b, MeshBuilder &floor, Vector3 cubeMin, float cubeSize,
         {
           float t = i * pillarStep;
           Vector3 a = at (t - 1.6f, 0.0f, 0.0f);
-          Vector3 c = at (t + 1.6f, C, 2.4f);
+          Vector3 c = at (t + 1.6f, C, PillarDepth);
           b.Box (Vector3Min (a, c), Vector3Max (a, c), metal);
           if (i < 4)
             {
@@ -492,4 +493,17 @@ Lab::Draw (const LabFrame &frame)
     {
       DrawMesh (floorMesh, material, MatrixIdentity ());
     }
+}
+
+Vector3
+Lab::SphereCenter () const
+{
+  return { 0.0f, CeilingHeight / 2.0f, 0.0f };
+}
+
+float
+Lab::SphereRadius () const
+{
+  // A small gap so the near plane does not clip the pillars
+  return HallHalf - PillarDepth - 2.0f;
 }

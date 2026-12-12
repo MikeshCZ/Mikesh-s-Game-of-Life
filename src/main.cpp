@@ -221,9 +221,10 @@ main (int argc, char **argv)
   Settings settings;
   settings.Startup ();
 
-  // Command line overrides (not saved to config.ini)
-  if (dev.noIntro || !dev.screenshot.empty ())
-    settings.playIntro = false;
+  // Command line overrides (not saved to config.ini). The intro one stays out
+  // of settings, so the panel's checkbox keeps the saved choice.
+  const bool playIntro
+      = settings.playIntro && !dev.noIntro && dev.screenshot.empty ();
   if (dev.mute || !dev.screenshot.empty ())
     settings.music = false;
   if (dev.size > 0)
@@ -372,8 +373,7 @@ main (int argc, char **argv)
   CameraController camera;
   camera.Setup (GridCenter, WorldSize);
   camera.SetBounds (lab.BoundsMin (), lab.BoundsMax ());
-  camera.SetMouseSensitivity (settings.mouseSensitivity);
-  camera.SetInvertY (settings.invertMouseY);
+  camera.SetOrbitSphere (lab.SphereCenter (), lab.SphereRadius ());
   camera.Zoom (dev.zoom);
   if (dev.yaw < 999.0f || dev.pitch < 999.0f)
     camera.SetAngles (dev.yaw < 999.0f ? dev.yaw : -2.2f,
@@ -390,7 +390,7 @@ main (int argc, char **argv)
   bool mouseCapturedByUi = false; // left button went down over the UI
 
   // ---------- Intro ----------
-  if (settings.playIntro)
+  if (playIntro)
     {
       Intro intro{};
       SetTargetFPS (60); // the intro animation is frame based
@@ -538,6 +538,9 @@ main (int argc, char **argv)
       world->SetWrapEdges (settings.wrapEdges);
       world->SetSection (state.section);
 
+      camera.SetMouseSensitivity (settings.mouseSensitivity);
+      camera.SetInvertY (settings.invertMouseY);
+      camera.SetFov (settings.fov);
       const bool cameraMouse = !uiWantsMouse || camera.IsLooking ();
       camera.Update (dt, cameraMouse, !ui.IsTyping (), !alt);
       Camera3D view = camera.GetCamera ();
@@ -792,6 +795,8 @@ main (int argc, char **argv)
           state.music ? PauseMusicStream (music) : ResumeMusicStream (music);
           state.music = !state.music;
         }
+      if (actions.fpsChanged)
+        SetTargetFPS (settings.fps);
       if (actions.fullscreenChanged)
         {
           ToggleBorderlessWindowed ();

@@ -63,6 +63,7 @@ struct UiActions
   bool transitionsChanged = false;
   bool musicChanged = false;
   bool fullscreenChanged = false;
+  bool fpsChanged = false;    // settings.fps was changed
   bool saveSettings = false;
 };
 
@@ -123,6 +124,11 @@ private:
   // Label + slider + value text in one row; true when the value changed
   bool SliderRow (Layout &l, const char *label, float *value, float min,
                   float max, const std::string &valueText);
+  bool SliderRow (Layout &l, const char *label, float *value,
+                  SettingRange range, const std::string &valueText)
+  {
+    return SliderRow (l, label, value, range.min, range.max, valueText);
+  }
   void Heading (Layout &l, const char *title);
   void RuleChanged (UiState &state, UiActions &actions);
 

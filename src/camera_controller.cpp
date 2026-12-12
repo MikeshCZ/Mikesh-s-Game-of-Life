@@ -136,14 +136,48 @@ CameraController::SetBounds (Vector3 min, Vector3 max)
   boundsMax = max;
 }
 
+void
+CameraController::SetOrbitSphere (Vector3 center, float radius)
+{
+  hasSphere = true;
+  sphereCenter = center;
+  sphereRadius = radius;
+}
+
+Vector3
+CameraController::ClampToSphere (Vector3 point) const
+{
+  if (!hasSphere)
+    return point;
+  Vector3 offset = Vector3Subtract (point, sphereCenter);
+  float length = Vector3Length (offset);
+  if (length <= sphereRadius)
+    return point;
+  return Vector3Add (sphereCenter, Vector3Scale (offset, sphereRadius / length));
+}
+
 float
 CameraController::EffectiveDistance () const
 {
-  if (!hasBounds)
-    return distance;
-  // Ray from the pivot backwards to the eye: where does it leave the box?
   Vector3 back = Vector3Negate (Forward ());
   float limit = distance;
+  if (hasSphere)
+    {
+      // Ray from the pivot backwards to the eye: where does it leave the
+      // sphere? (|m + t * back| = r, m = pivot - center). A pivot outside
+      // the sphere (after free flight into a corner) keeps just the box.
+      Vector3 m = Vector3Subtract (pivot, sphereCenter);
+      float b = Vector3DotProduct (m, back);
+      float c = Vector3DotProduct (m, m) - sphereRadius * sphereRadius;
+      if (c <= 0.0f)
+        {
+          float t = -b + std::sqrt (b * b - c);
+          limit = std::min (limit, std::max (t, 0.1f));
+        }
+    }
+  if (!hasBounds)
+    return limit;
+  // ... and where does it leave the box (floor and ceiling)?
   const float p[3] = { pivot.x, pivot.y, pivot.z };
   const float d[3] = { back.x, back.y, back.z };
   const float lo[3] = { boundsMin.x, boundsMin.y, boundsMin.z };
@@ -186,7 +220,8 @@ CameraController::GetCamera () const
                       ? cinematicTarget
                       : Vector3Add (camera.position, Forward ());
   camera.up = { 0.0f, 1.0f, 0.0f };
-  camera.fovy = mode == ViewMode::Cinematic ? 50.0f : fovy;
+  // The cinematic path was framed for 50 degrees at the default 60
+  camera.fovy = mode == ViewMode::Cinematic ? fovy * (50.0f / 60.0f) : fovy;
   camera.projection = CAMERA_PERSPECTIVE;
   return camera;
 }
@@ -375,10 +410,14 @@ CameraController::UpdateOrbit (float dt, Vector2 mouseDelta, float wheel,
       pivot = Vector3Add (pivot, Vector3Scale (up, mouseDelta.y * k));
       if (hasBounds)
         pivot = Vector3Clamp (pivot, boundsMin, boundsMax);
+      pivot = ClampToSphere (pivot);
     }
 
   if (wheel != 0.0f)
     {
+      // Start from the distance actually used, so zooming in after zooming
+      // out against the walls reacts right away
+      distance = std::min (distance, EffectiveDistance ());
       distance *= std::pow (0.88f, wheel);
       distance = std::clamp (distance, sceneSize * 0.05f, sceneSize * 8.0f);
     }

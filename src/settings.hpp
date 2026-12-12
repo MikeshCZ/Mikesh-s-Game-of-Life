@@ -1,6 +1,31 @@
 #pragma once
 #include <string>
 
+// Allowed range of a setting: config.ini values are clamped to it and the
+// control panel sliders use the same range, so a value from the file is
+// never cut down just by showing its slider
+struct SettingRange
+{
+  float min;
+  float max;
+};
+
+namespace Ranges
+{
+constexpr SettingRange RandomCore{ 0.02f, 1.0f };
+constexpr SettingRange RandomDensity{ 0.0f, 1.0f };
+constexpr SettingRange RenderScale{ 0.25f, 1.0f };
+constexpr SettingRange Bloom{ 0.0f, 0.5f };
+constexpr SettingRange Exposure{ 0.2f, 4.0f };
+constexpr SettingRange Xray{ 0.05f, 1.5f };
+constexpr SettingRange Fog{ 0.0f, 0.004f };
+constexpr SettingRange CellLight{ 0.0f, 5.0f };
+constexpr SettingRange LabLight{ 0.0f, 4.0f };
+constexpr SettingRange CellGap{ 0.0f, 0.45f };
+constexpr SettingRange MouseSensitivity{ 0.1f, 5.0f };
+constexpr SettingRange Fov{ 30.0f, 110.0f };
+}
+
 // Start-up settings stored in config.ini ("key: value" per line)
 struct Settings
 {
@@ -38,6 +63,7 @@ struct Settings
   float cellGap = 0.0f;         // gap between cells (0 - 0.45)
   float mouseSensitivity = 1.0f;
   bool invertMouseY = false;
+  float fov = 60.0f;            // vertical field of view in degrees
 
   // Load config.ini (if present), clamp the values and write the file back
   // so newly added keys show up in it
