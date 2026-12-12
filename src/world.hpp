@@ -48,7 +48,8 @@ public:
   float Speed () const { return speed; }
 
   void Clear ();
-  void Randomize (float coreFraction, float density);
+  // seed 0 = a new random seed every time
+  void Randomize (float coreFraction, float density, unsigned int seed = 0);
   void SetCell (int x, int y, int z, uint8_t state);
   // Apply many edits with a single rebuild of the faces
   void ApplyEdits (const std::vector<CellEdit> &edits);
@@ -74,6 +75,10 @@ public:
   void SetSection (const Section &section);
   const Section &GetSection () const { return query.section; }
   void SetAllFaces (bool allFaces);
+  // Where the camera is (grid coordinates, 1 unit = 1 cell) and whether the
+  // cells are seen through (x-ray). Faces nobody can see are left out while
+  // the camera is outside the cells and the x-ray is off.
+  void SetViewer (Vector3 gridPosition, bool xray);
   void SetTransitions (bool enabled) { transitions = enabled; }
   bool Transitions () const { return transitions; }
 
@@ -106,6 +111,9 @@ private:
   void Launch ();
   // Rebuild the face list on the calling thread (after edits)
   void Rebuild (PreviousState previous);
+  // Extract the shown faces again (e.g. other culling), keeping the running
+  // transition
+  void RefreshFaces ();
   float TransitionDuration () const;
 
   ThreadPool &pool;
@@ -125,6 +133,8 @@ private:
   AutomatonStats stats;
   float lastStepMs = 0.0f;
 
+  PreviousState shownPrevious = PreviousState::Same; // of the shown faces
+  PreviousState jobPrevious = PreviousState::Same;
   std::future<void> job;              // background generation
   float jobMs = 0.0f;                 // written by the job
   FaceList faces;                     // shown by the renderer

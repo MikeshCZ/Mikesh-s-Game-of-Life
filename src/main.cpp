@@ -126,6 +126,8 @@ struct DevOptions
   int section = 0; // 1 = cut, 2 = slice
   int sectionAxis = 0;
   int sectionPos = -1;
+  unsigned int seed = 0;  // random fill seed, 0 = random
+  long long stopAt = -1;  // pause the simulation at this generation
 };
 
 DevOptions
@@ -140,6 +142,10 @@ ParseArguments (int argc, char **argv)
         o.screenshot = argv[++i];
       else if (arg == "--delay" && hasValue)
         o.delay = static_cast<float> (std::atof (argv[++i]));
+      else if (arg == "--seed" && hasValue)
+        o.seed = static_cast<unsigned int> (std::strtoul (argv[++i], nullptr, 10));
+      else if (arg == "--stop-at" && hasValue)
+        o.stopAt = std::atoll (argv[++i]);
       else if (arg == "--preset" && hasValue)
         o.preset = std::atoi (argv[++i]);
       else if (arg == "--size" && hasValue)
@@ -318,7 +324,7 @@ main (int argc, char **argv)
     state.gridSize = size;
   };
   auto randomize = [&] () {
-    world->Randomize (state.fillCore, state.fillDensity);
+    world->Randomize (state.fillCore, state.fillDensity, dev.seed);
     world->Start ();
   };
   auto applyRule = [&] () {
@@ -536,6 +542,13 @@ main (int argc, char **argv)
       camera.Update (dt, cameraMouse, !ui.IsTyping (), !alt);
       Camera3D view = camera.GetCamera ();
 
+      // Faces hidden inside the cell mass are culled while the camera is
+      // outside of it
+      world->SetViewer (Vector3Scale (Vector3Subtract (view.position,
+                                                       GridOrigin),
+                                      1.0f / cells.CellSize ()),
+                        state.xray);
+
       // Drawing cells with the mouse (not while the camera or UI use it)
       bool paintMouse = !uiWantsMouse && !mouseCapturedByUi
                         && !camera.IsLooking ()
@@ -554,6 +567,10 @@ main (int argc, char **argv)
       painter.Update (view, *world, GridOrigin, cells.CellSize (), paintMouse);
 
       world->Update (dt);
+      if (dev.stopAt >= 0 && world->IsRunning ()
+          && world->Generation () + (world->IsBusy () ? 1 : 0)
+                 >= static_cast<unsigned long long> (dev.stopAt))
+        world->Stop ();
       if (world->TakeFacesChanged ())
         {
           cells.Upload (world->Faces ());
@@ -609,9 +626,12 @@ main (int argc, char **argv)
       ClearBackground (BLACK);
 
       LabFrame labFrame;
-      labFrame.cellLightPositions = cellLights.Positions ();
-      labFrame.cellLightColors = cellLights.Colors ();
-      labFrame.cellLightCount = cellLights.Count ();
+      labFrame.cellGroupCount = cellLights.GroupCount ();
+      labFrame.cellGroupStart = cellLights.GroupStart ();
+      labFrame.cellGroupPositions = cellLights.GroupPositions ();
+      labFrame.cellGroupColors = cellLights.GroupColors ();
+      labFrame.cellLightPositions = cellLights.GroupedPositions ();
+      labFrame.cellLightColors = cellLights.GroupedColors ();
       labFrame.cellLightRadius = cellLights.Radius ();
       labFrame.time = static_cast<float> (GetTime ());
 

@@ -100,16 +100,21 @@ CellLights::Blend (float t)
       coarsePositions[i] = { 0, 0, 0 };
       coarseColors[i] = { 0, 0, 0 };
     }
+  groupCount = 0;
+  groupStart[0] = 0;
   if (blocks <= 0)
     return;
+  auto coarseIndex = [this] (int i) {
+    int bx = i % blocks;
+    int by = (i / blocks) % blocks;
+    int bz = i / (blocks * blocks);
+    return (bx * 2 / blocks) + (by * 2 / blocks) * 2 + (bz * 2 / blocks) * 4;
+  };
   float weights[CoarseLights] = {};
   Vector3 weighted[CoarseLights]{};
   for (int i = 0; i < count; i++)
     {
-      int bx = i % blocks;
-      int by = (i / blocks) % blocks;
-      int bz = i / (blocks * blocks);
-      int c = (bx * 2 / blocks) + (by * 2 / blocks) * 2 + (bz * 2 / blocks) * 4;
+      int c = coarseIndex (i);
       coarseColors[c] = Vector3Add (coarseColors[c], colors[i]);
       float w = colors[i].x + colors[i].y + colors[i].z + 1e-6f;
       weighted[c] = Vector3Add (weighted[c], Vector3Scale (positions[i], w));
@@ -117,6 +122,29 @@ CellLights::Blend (float t)
     }
   for (int c = 0; c < CoarseLights; c++)
     {
-      coarsePositions[c] = Vector3Scale (weighted[c], 1.0f / weights[c]);
+      if (weights[c] > 0.0f)
+        coarsePositions[c] = Vector3Scale (weighted[c], 1.0f / weights[c]);
     }
+
+  // The same lights sorted by group
+  int next = 0;
+  for (int c = 0; c < CoarseLights; c++)
+    {
+      groupStart[groupCount] = next;
+      for (int i = 0; i < count; i++)
+        {
+          if (coarseIndex (i) != c)
+            continue;
+          groupedPositions[next] = positions[i];
+          groupedColors[next] = colors[i];
+          next++;
+        }
+      if (next > groupStart[groupCount])
+        {
+          groupPositions[groupCount] = coarsePositions[c];
+          groupColors[groupCount] = coarseColors[c];
+          groupCount++;
+        }
+    }
+  groupStart[groupCount] = next;
 }

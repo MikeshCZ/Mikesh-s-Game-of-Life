@@ -32,6 +32,17 @@ public:
   const Vector3 *CoarseColors () const { return coarseColors; }
   float CoarseRadius () const { return radius * 2.0f; }
 
+  // The lights grouped by coarse light, for the lab: group g is the merged
+  // light GroupPositions ()[g] / GroupColors ()[g] and consists of the
+  // lights GroupedPositions ()[GroupStart ()[g] .. GroupStart ()[g + 1]).
+  // Empty groups are left out.
+  int GroupCount () const { return groupCount; }
+  const int *GroupStart () const { return groupStart; }
+  const Vector3 *GroupPositions () const { return groupPositions; }
+  const Vector3 *GroupColors () const { return groupColors; }
+  const Vector3 *GroupedPositions () const { return groupedPositions; }
+  const Vector3 *GroupedColors () const { return groupedColors; }
+
 private:
   int count = 0;
   int blocks = 0;
@@ -44,4 +55,10 @@ private:
   Vector3 colors[MaxLights]{};
   Vector3 coarsePositions[CoarseLights]{};
   Vector3 coarseColors[CoarseLights]{};
+  int groupCount = 0;
+  int groupStart[CoarseLights + 1]{};
+  Vector3 groupPositions[CoarseLights]{};
+  Vector3 groupColors[CoarseLights]{};
+  Vector3 groupedPositions[MaxLights]{};
+  Vector3 groupedColors[MaxLights]{};
 };

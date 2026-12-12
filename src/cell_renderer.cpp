@@ -71,6 +71,8 @@ CellRenderer::DestroyBuffer (InstanceBuffer &buffer)
 {
   if (buffer.vbo)
     rlUnloadVertexBuffer (buffer.vbo);
+  if (buffer.ebo)
+    rlUnloadVertexBuffer (buffer.ebo);
   if (buffer.vao)
     rlUnloadVertexArray (buffer.vao);
   buffer = {};
@@ -93,6 +95,13 @@ CellRenderer::CreateBuffer (InstanceBuffer &buffer, size_t faces)
   buffer.vbo = rlLoadVertexBuffer (
       nullptr, static_cast<int> (buffer.capacity * sizeof (FaceInstance)),
       true);
+  if (!buffer.ebo)
+    {
+      // Recorded in the vertex array: two triangles sharing 2 of the 4
+      // corners, so only 4 vertices per face run through the vertex shader
+      static const unsigned short quad[6] = { 0, 1, 2, 0, 2, 3 };
+      buffer.ebo = rlLoadVertexBufferElement (quad, sizeof (quad), false);
+    }
   rlEnableVertexAttribute (AttributeCell);
   rlSetVertexAttributeDivisor (AttributeCell, 1);
   rlEnableVertexAttribute (AttributeState);
@@ -259,7 +268,8 @@ CellRenderer::Draw (Vector3 cameraPosition, const CellRenderParams &params,
       if (!visible)
         continue;
       BindRange (buffer, first);
-      rlDrawVertexArrayInstanced (0, 6, static_cast<int> (count));
+      rlDrawVertexArrayElementsInstanced (0, 6, nullptr,
+                                          static_cast<int> (count));
     }
   rlDisableVertexArray ();
   rlDisableVertexBuffer ();

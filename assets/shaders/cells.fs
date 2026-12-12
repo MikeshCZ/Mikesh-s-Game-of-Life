@@ -2,12 +2,9 @@
 
 in vec3 fragPos;
 in vec2 fragUV;
-flat in vec3 fragNormal;
-flat in vec3 fragTangent;
-flat in vec3 fragBitangent;
-flat in vec3 fragColor; // linear base color (already blended between states)
-flat in float fragGlow; // emission strength
-flat in vec4 fragAO;    // ambient occlusion per corner (1 = open)
+flat in int fragFaceAO;     // face direction | packed corner AO << 8
+flat in vec4 fragColorGlow; // linear base color (already blended between
+                            // states), emission strength
 
 uniform vec3 cameraPos;
 uniform vec3 lightDir;   // direction the key light travels
@@ -21,11 +18,23 @@ uniform vec2 sectionPlanes; // world coordinates of the low / high cut plane
 
 out vec4 finalColor;
 
+// Must match cells.vs
+const vec3 N[6] = vec3[6](vec3( 1, 0, 0), vec3(-1, 0, 0), vec3(0, 1, 0),
+                          vec3( 0,-1, 0), vec3( 0, 0, 1), vec3(0, 0,-1));
+const vec3 T[6] = vec3[6](vec3( 0, 1, 0), vec3( 0, 0, 1), vec3(0, 0, 1),
+                          vec3( 1, 0, 0), vec3( 1, 0, 0), vec3(0, 1, 0));
+const vec3 B[6] = vec3[6](vec3( 0, 0, 1), vec3( 0, 1, 0), vec3(1, 0, 0),
+                          vec3( 0, 0, 1), vec3( 0, 1, 0), vec3(1, 0, 0));
+
 void main()
 {
-    vec3 base = fragColor;
-    float g = fragGlow;
-    vec3 n = gl_FrontFacing ? fragNormal : -fragNormal;
+    vec3 base = fragColorGlow.rgb;
+    float g = fragColorGlow.a;
+    int face = fragFaceAO & 7;
+    int aoBits = fragFaceAO >> 8;
+    vec4 cornerAO = vec4(float(aoBits & 3), float((aoBits >> 2) & 3),
+                         float((aoBits >> 4) & 3), float((aoBits >> 6) & 3)) / 3.0;
+    vec3 n = gl_FrontFacing ? N[face] : -N[face];
     vec3 v = normalize(cameraPos - fragPos);
     float dist = length(cameraPos - fragPos);
 
@@ -43,8 +52,8 @@ void main()
 
     // Bevelled border: tilt the normal towards the nearest edge
     float bevel = smoothstep(0.90, 1.0, edge) * detail;
-    vec3 edgeDir = a.x > a.y ? fragTangent * sign(fragUV.x)
-                             : fragBitangent * sign(fragUV.y);
+    vec3 edgeDir = a.x > a.y ? T[face] * sign(fragUV.x)
+                             : B[face] * sign(fragUV.y);
     vec3 bn = normalize(n + edgeDir * bevel * 0.9);
 
     if (xray > 0.0)
@@ -59,7 +68,7 @@ void main()
     // Voxel ambient occlusion, interpolated between the corners
     // (order: (-,-) (+,-) (+,+) (-,+))
     vec2 st = fragUV * 0.5 + 0.5;
-    float ao = mix(mix(fragAO.x, fragAO.y, st.x), mix(fragAO.w, fragAO.z, st.x), st.y);
+    float ao = mix(mix(cornerAO.x, cornerAO.y, st.x), mix(cornerAO.w, cornerAO.z, st.x), st.y);
     float occlusion = mix(0.22, 1.0, ao * ao * (3.0 - 2.0 * ao));
 
     // Lighting: key light, hemisphere ambient, specular

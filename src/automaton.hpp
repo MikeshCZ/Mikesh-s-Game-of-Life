@@ -67,6 +67,11 @@ struct FaceQuery
   Section section;
   // Also emit faces between neighbouring cells (cells drawn with gaps)
   bool allFaces = false;
+  // Skip faces that can't be seen from outside the cell mass: faces of
+  // closed cavities and, with allFaces, the faces between cells deeper than
+  // the surface layer. Only valid while the camera is outside the grid (or
+  // outside the kept part of a section).
+  bool cullHidden = false;
   PreviousState previous = PreviousState::Same;
   // Size of the emission grid (blocks along one axis)
   int emissionBlocks = 4;
@@ -84,7 +89,14 @@ struct FaceInstance
   // Ambient occlusion of the 4 corners, 2 bits each (3 = open, 0 = fully
   // occluded), corners in the order (-T,-B) (+T,-B) (+T,+B) (-T,+B)
   uint8_t ao;
-  uint8_t pad;
+  uint8_t flags; // FaceFlags
+};
+
+enum FaceFlags : uint8_t
+{
+  // Ignore the gap between cells: the face closes the gaps behind the
+  // surface layer when the hidden faces are culled
+  FaceFullSize = 1
 };
 static_assert (sizeof (FaceInstance) == 8, "FaceInstance must be 8 bytes");
 

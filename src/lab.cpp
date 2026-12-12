@@ -361,8 +361,12 @@ Lab::Load (const char *vertexShaderPath, const char *fragmentShaderPath,
   locCameraPos = GetShaderLocation (shader, "cameraPos");
   locCellLightPos = GetShaderLocation (shader, "cellLightPos");
   locCellLightColor = GetShaderLocation (shader, "cellLightColor");
-  locCellLightCount = GetShaderLocation (shader, "cellLightCount");
   locCellLightRadius = GetShaderLocation (shader, "cellLightRadius");
+  locCellGroupCount = GetShaderLocation (shader, "cellGroupCount");
+  locCellGroupStart = GetShaderLocation (shader, "cellGroupStart");
+  locCellGroupPos = GetShaderLocation (shader, "cellGroupPos");
+  locCellGroupColor = GetShaderLocation (shader, "cellGroupColor");
+  locCellGroupBlend = GetShaderLocation (shader, "cellGroupBlend");
   locLabLightPos = GetShaderLocation (shader, "labLightPos");
   locLabLightColor = GetShaderLocation (shader, "labLightColor");
   locLabLightRadius = GetShaderLocation (shader, "labLightRadius");
@@ -446,17 +450,30 @@ Lab::Draw (const LabFrame &frame)
 
   SetShaderValue (shader, locCameraPos, &frame.cameraPosition,
                   SHADER_UNIFORM_VEC3);
-  if (frame.cellLightCount > 0)
+  const int groups = frame.cellGroupStart ? frame.cellGroupCount : 0;
+  if (groups > 0)
     {
+      const int lightCount = frame.cellGroupStart[groups];
       SetShaderValueV (shader, locCellLightPos, frame.cellLightPositions,
-                       SHADER_UNIFORM_VEC3, frame.cellLightCount);
+                       SHADER_UNIFORM_VEC3, lightCount);
       SetShaderValueV (shader, locCellLightColor, frame.cellLightColors,
-                       SHADER_UNIFORM_VEC3, frame.cellLightCount);
+                       SHADER_UNIFORM_VEC3, lightCount);
+      SetShaderValueV (shader, locCellGroupStart, frame.cellGroupStart,
+                       SHADER_UNIFORM_INT, groups + 1);
+      SetShaderValueV (shader, locCellGroupPos, frame.cellGroupPositions,
+                       SHADER_UNIFORM_VEC3, groups);
+      SetShaderValueV (shader, locCellGroupColor, frame.cellGroupColors,
+                       SHADER_UNIFORM_VEC3, groups);
     }
-  SetShaderValue (shader, locCellLightCount, &frame.cellLightCount,
-                  SHADER_UNIFORM_INT);
+  SetShaderValue (shader, locCellGroupCount, &groups, SHADER_UNIFORM_INT);
   SetShaderValue (shader, locCellLightRadius, &frame.cellLightRadius,
                   SHADER_UNIFORM_FLOAT);
+  // The merged light of a group replaces its lights from 4 blocks away
+  // (blending until 6 blocks): the group is 2 blocks wide, so the error is
+  // a few percent there. Block size = 2 * light radius.
+  const float block = 2.0f * frame.cellLightRadius;
+  const float groupBlend[2] = { 4.0f * block, 6.0f * block };
+  SetShaderValue (shader, locCellGroupBlend, groupBlend, SHADER_UNIFORM_VEC2);
   SetShaderValueV (shader, locLabLightPos, labPos, SHADER_UNIFORM_VEC3, 8);
   SetShaderValueV (shader, locLabLightColor, labColor, SHADER_UNIFORM_VEC3, 8);
   SetShaderValueV (shader, locLabLightRadius, labRadius, SHADER_UNIFORM_FLOAT,

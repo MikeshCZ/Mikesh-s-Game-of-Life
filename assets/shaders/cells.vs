@@ -2,7 +2,7 @@
 
 // One visible cell face per instance (FaceInstance, 8 bytes)
 layout(location = 10) in vec4 instanceCell;  // x, y, z, face direction
-layout(location = 11) in vec4 instanceState; // state, previous state, AO
+layout(location = 11) in vec4 instanceState; // state, previous state, AO, flags
 
 uniform mat4 mvp;
 uniform vec3 gridOrigin; // world position of the minimum grid corner
@@ -12,14 +12,12 @@ uniform float transition; // 0 = previous generation, 1 = current one
 uniform vec3 palette[32]; // linear base color per state
 uniform float glow[32];   // emission strength per state
 
+// Kept small: the GPU stores the outputs of every vertex, with millions of
+// faces that costs more than the shading itself
 out vec3 fragPos;
-out vec2 fragUV; // -1..1 across the face
-flat out vec3 fragNormal;
-flat out vec3 fragTangent;
-flat out vec3 fragBitangent;
-flat out vec3 fragColor;
-flat out float fragGlow;
-flat out vec4 fragAO; // ambient occlusion of the 4 corners (1 = open)
+out vec2 fragUV;              // -1..1 across the face
+flat out int fragFaceAO;      // face direction | packed corner AO << 8
+flat out vec4 fragColorGlow;  // linear base color, emission strength
 
 // Face normal, tangent and bitangent with cross(T, B) == N, so the corners
 // below are counter-clockwise when seen from outside
@@ -30,8 +28,8 @@ const vec3 T[6] = vec3[6](vec3( 0, 1, 0), vec3( 0, 0, 1), vec3(0, 0, 1),
 const vec3 B[6] = vec3[6](vec3( 0, 0, 1), vec3( 0, 1, 0), vec3(1, 0, 0),
                           vec3( 0, 0, 1), vec3( 0, 1, 0), vec3(1, 0, 0));
 
-const vec2 CORNERS[6] = vec2[6](vec2(-1,-1), vec2( 1,-1), vec2( 1, 1),
-                                vec2(-1,-1), vec2( 1, 1), vec2(-1, 1));
+// Indexed quad (indices 0 1 2, 0 2 3): gl_VertexID is the corner
+const vec2 CORNERS[4] = vec2[4](vec2(-1,-1), vec2( 1,-1), vec2( 1, 1), vec2(-1, 1));
 
 void main()
 {
@@ -67,19 +65,14 @@ void main()
 
     vec2 corner = CORNERS[gl_VertexID];
     vec3 center = gridOrigin + (instanceCell.xyz + 0.5) * cellSize;
-    float halfSize = 0.5 * cellSize * cellScale * size;
+    // Flag 1: full size face, closes the gaps behind the surface layer
+    float scale = instanceState.w > 0.5 ? 1.0 : cellScale;
+    float halfSize = 0.5 * cellSize * scale * size;
     vec3 position = center + (N[face] + T[face] * corner.x + B[face] * corner.y) * halfSize;
 
     fragPos = position;
     fragUV = corner;
-    fragNormal = N[face];
-    fragTangent = T[face];
-    fragBitangent = B[face];
-    fragColor = color;
-    fragGlow = g;
-
-    int ao = int(instanceState.z + 0.5);
-    fragAO = vec4(float(ao & 3), float((ao >> 2) & 3),
-                  float((ao >> 4) & 3), float((ao >> 6) & 3)) / 3.0;
+    fragFaceAO = face | (int(instanceState.z + 0.5) << 8);
+    fragColorGlow = vec4(color, g);
     gl_Position = mvp * vec4(position, 1.0);
 }

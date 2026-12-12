@@ -221,6 +221,7 @@ Mostly for testing and making pictures:
 | `--preset N`, `--size N` | Start with preset number N (from 0) / grid size N |
 | `--cinematic`, `--no-hud` | Start the flythrough, hide the interface |
 | `--screenshot file.png --delay S` | Save a screenshot after S seconds and quit |
+| `--seed N`, `--stop-at G` | Same random fill every time / pause at generation G (repeatable pictures) |
 
 ## Credits
 

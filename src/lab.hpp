@@ -14,9 +14,14 @@ struct LabLight
 struct LabFrame
 {
   Vector3 cameraPosition{};
-  const Vector3 *cellLightPositions = nullptr;
+  // Lights of the cells, see CellLights::GroupCount (). Surfaces far from a
+  // group take its merged light instead of the single lights.
+  int cellGroupCount = 0;
+  const int *cellGroupStart = nullptr;
+  const Vector3 *cellGroupPositions = nullptr;
+  const Vector3 *cellGroupColors = nullptr;
+  const Vector3 *cellLightPositions = nullptr; // sorted by group
   const Vector3 *cellLightColors = nullptr;
-  int cellLightCount = 0;
   float cellLightRadius = 5.0f;
   // Planar floor reflection (texture of the mirrored scene)
   bool reflectionPass = false; // drawing the mirrored scene right now
@@ -65,8 +70,12 @@ private:
   int locCameraPos = -1;
   int locCellLightPos = -1;
   int locCellLightColor = -1;
-  int locCellLightCount = -1;
   int locCellLightRadius = -1;
+  int locCellGroupCount = -1;
+  int locCellGroupStart = -1;
+  int locCellGroupPos = -1;
+  int locCellGroupColor = -1;
+  int locCellGroupBlend = -1;
   int locLabLightPos = -1;
   int locLabLightColor = -1;
   int locLabLightRadius = -1;

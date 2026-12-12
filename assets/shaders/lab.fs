@@ -3,16 +3,24 @@
 // Laboratory surfaces: procedural materials lit by the cells (one point light
 // per emission block) and by the lab's own lights, plus a planar reflection
 // on the floor. Output is linear HDR.
+//
+// The cell lights are grouped (2x2x2 blocks per group). Far from a group its
+// lights are replaced by one merged light, which makes the lighting about
+// eight times cheaper for most of the hall.
 
 in vec3 fragPos;
 in vec3 fragNormal;
 in vec4 fragColor;
 
 uniform vec3 cameraPos;
-uniform vec3 cellLightPos[64];
+uniform vec3 cellLightPos[64];   // sorted by group
 uniform vec3 cellLightColor[64];
-uniform int cellLightCount;
 uniform float cellLightRadius;
+uniform int cellGroupCount;
+uniform int cellGroupStart[9];   // lights of group g: start[g] .. start[g + 1]
+uniform vec3 cellGroupPos[8];    // merged light of each group
+uniform vec3 cellGroupColor[8];
+uniform vec2 cellGroupBlend;     // distance range: single lights -> merged
 uniform vec3 labLightPos[8];
 uniform vec3 labLightColor[8];
 uniform float labLightRadius[8];
@@ -221,10 +229,29 @@ void main()
     vec3 diffuse = vec3(0.0);
     vec3 specular = vec3(0.0);
     float cellR2 = cellLightRadius * cellLightRadius;
-    for (int i = 0; i < cellLightCount; i++)
+    for (int g = 0; g < cellGroupCount; g++)
     {
-        AddLight(n, v, roughness, f0, cellLightPos[i], cellLightColor[i], cellR2,
-                 diffuse, specular);
+        float merged = smoothstep(cellGroupBlend.x, cellGroupBlend.y,
+                                  distance(fragPos, cellGroupPos[g]));
+        vec3 groupDiffuse = vec3(0.0);
+        vec3 groupSpecular = vec3(0.0);
+        if (merged < 1.0)
+        {
+            for (int i = cellGroupStart[g]; i < cellGroupStart[g + 1]; i++)
+            {
+                AddLight(n, v, roughness, f0, cellLightPos[i], cellLightColor[i],
+                         cellR2, groupDiffuse, groupSpecular);
+            }
+        }
+        vec3 mergedDiffuse = vec3(0.0);
+        vec3 mergedSpecular = vec3(0.0);
+        if (merged > 0.0)
+        {
+            AddLight(n, v, roughness, f0, cellGroupPos[g], cellGroupColor[g],
+                     cellR2, mergedDiffuse, mergedSpecular);
+        }
+        diffuse += mix(groupDiffuse, mergedDiffuse, merged);
+        specular += mix(groupSpecular, mergedSpecular, merged);
     }
     for (int i = 0; i < labLightCount; i++)
     {

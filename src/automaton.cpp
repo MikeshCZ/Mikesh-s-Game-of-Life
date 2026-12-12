@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <mutex>
 #include <random>
 
@@ -260,6 +261,141 @@ Automaton::RecountStats (ThreadPool &pool)
 
 namespace
 {
+// Cell classes for culling the hidden faces
+enum : uint8_t
+{
+  AirEnclosed = 0, // empty, not connected to the outside
+  Solid = 1,       // visible in the previous and in the current generation
+  AirOutside = 2   // empty and connected to the outside of the grid
+};
+
+// Turn the AirEnclosed cells connected to the border of the grid into
+// AirOutside (6-connected scanline flood fill along x)
+void
+FloodOutside (std::vector<uint8_t> &region, int n)
+{
+  std::vector<uint32_t> stack;
+  auto pushRuns = [&] (size_t row, int from, int to) {
+    bool inRun = false;
+    for (int x = from; x <= to; x++)
+      {
+        bool air = region[row + x] == AirEnclosed;
+        if (air && !inRun)
+          stack.push_back (static_cast<uint32_t> (row + x));
+        inRun = air;
+      }
+  };
+
+  // Seeds: the empty cells on the six sides of the grid
+  for (int z = 0; z < n; z++)
+    for (int y = 0; y < n; y++)
+      {
+        size_t row = (static_cast<size_t> (z) * n + y) * n;
+        if (z == 0 || z == n - 1 || y == 0 || y == n - 1)
+          {
+            pushRuns (row, 0, n - 1);
+          }
+        else
+          {
+            pushRuns (row, 0, 0);
+            pushRuns (row, n - 1, n - 1);
+          }
+      }
+
+  while (!stack.empty ())
+    {
+      const uint32_t i = stack.back ();
+      stack.pop_back ();
+      if (region[i] != AirEnclosed)
+        continue;
+      const int x = static_cast<int> (i % n);
+      const int y = static_cast<int> ((i / n) % n);
+      const int z = static_cast<int> (i / (static_cast<uint32_t> (n) * n));
+      const size_t row = i - x;
+      int left = x;
+      int right = x;
+      while (left > 0 && region[row + left - 1] == AirEnclosed)
+        left--;
+      while (right < n - 1 && region[row + right + 1] == AirEnclosed)
+        right++;
+      std::memset (&region[row + left], AirOutside, right - left + 1);
+
+      const int neighbours[4][2]
+          = { { y - 1, z }, { y + 1, z }, { y, z - 1 }, { y, z + 1 } };
+      for (const auto &nb : neighbours)
+        {
+          if (nb[0] < 0 || nb[0] >= n || nb[1] < 0 || nb[1] >= n)
+            continue;
+          pushRuns ((static_cast<size_t> (nb[1]) * n + nb[0]) * n, left,
+                    right);
+        }
+    }
+}
+
+// Grow a 0/1 mask by one cell in all 26 directions; the outside of the grid
+// counts as set
+void
+Dilate (const std::vector<uint8_t> &src, std::vector<uint8_t> &dst, int n,
+        ThreadPool &pool)
+{
+  const size_t nn = static_cast<size_t> (n) * n;
+  std::vector<uint8_t> tmp (src.size ());
+  dst.resize (src.size ());
+  // Separable 3x3x3 maximum: along x, then y, then z
+  pool.ParallelFor (n, [&] (int begin, int end) {
+    for (int z = begin; z < end; z++)
+      for (int y = 0; y < n; y++)
+        {
+          const size_t row = z * nn + static_cast<size_t> (y) * n;
+          for (int x = 0; x < n; x++)
+            {
+              const size_t i = row + x;
+              tmp[i] = x == 0 || x == n - 1 || src[i - 1] || src[i]
+                       || src[i + 1];
+            }
+        }
+  });
+  pool.ParallelFor (n, [&] (int begin, int end) {
+    for (int z = begin; z < end; z++)
+      for (int y = 0; y < n; y++)
+        {
+          const size_t row = z * nn + static_cast<size_t> (y) * n;
+          for (int x = 0; x < n; x++)
+            {
+              const size_t i = row + x;
+              dst[i] = y == 0 || y == n - 1 || tmp[i - n] || tmp[i]
+                       || tmp[i + n];
+            }
+        }
+  });
+  pool.ParallelFor (n, [&] (int begin, int end) {
+    for (int z = begin; z < end; z++)
+      for (size_t i = z * nn; i < (z + 1) * nn; i++)
+        tmp[i] = z == 0 || z == n - 1 || dst[i - nn] || dst[i]
+                 || dst[i + nn];
+  });
+  dst.swap (tmp);
+}
+
+// Distance of every cell from the outside air (or the outside of the grid),
+// counted in steps to any of the 26 neighbours: 1 = surface layer, 2 = the
+// layer below it, 0 = deeper
+void
+MarkSurfaceLayers (const std::vector<uint8_t> &region,
+                   std::vector<uint8_t> &layer, int n, ThreadPool &pool)
+{
+  std::vector<uint8_t> outside (region.size ());
+  for (size_t i = 0; i < region.size (); i++)
+    outside[i] = region[i] == AirOutside;
+  std::vector<uint8_t> first;
+  std::vector<uint8_t> second;
+  Dilate (outside, first, n, pool);
+  Dilate (first, second, n, pool);
+  layer.resize (region.size ());
+  for (size_t i = 0; i < region.size (); i++)
+    layer[i] = first[i] ? 1 : (second[i] ? 2 : 0);
+}
+
 // Face extraction on any grid of cell states (the full grid or a coarse
 // level of detail). previousEmpty: everything grows from nothing.
 void
@@ -270,17 +406,26 @@ ExtractGridFaces (const uint8_t *current, const uint8_t *previous,
   auto index = [size] (int x, int y, int z) -> size_t {
     return (static_cast<size_t> (z) * size + y) * size + x;
   };
-  const CellFilter filter = query.filter;
-  auto stateVisible = [filter] (uint8_t s) -> bool {
-    switch (filter)
-      {
-      case CellFilter::AliveOnly:
-        return s == 1;
-      case CellFilter::DyingOnly:
-        return s > 1;
-      default:
-        return s != 0;
-      }
+  // Which states the filter shows (a table is faster than the switch in
+  // the hot loops)
+  std::array<bool, 256> shownState{};
+  for (int s = 1; s < 256; s++)
+    {
+      switch (query.filter)
+        {
+        case CellFilter::AliveOnly:
+          shownState[s] = s == 1;
+          break;
+        case CellFilter::DyingOnly:
+          shownState[s] = s > 1;
+          break;
+        default:
+          shownState[s] = true;
+          break;
+        }
+    }
+  auto stateVisible = [&shownState] (uint8_t s) -> bool {
+    return shownState[s];
   };
 
   // Section: range of kept coordinates along the section axis
@@ -352,6 +497,31 @@ ExtractGridFaces (const uint8_t *current, const uint8_t *previous,
     return packed;
   };
 
+  // Which empty cells are connected to the outside and which cells form
+  // the surface layer (see FaceQuery::cullHidden)
+  const bool cull = query.cullHidden;
+  std::vector<uint8_t> region;
+  std::vector<uint8_t> layer; // see MarkSurfaceLayers
+  if (cull)
+    {
+      region.resize (static_cast<size_t> (size) * size * size);
+      pool.ParallelFor (size, [&] (int begin, int end) {
+        for (int z = begin; z < end; z++)
+          for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+              {
+                const size_t i = index (x, y, z);
+                region[i] = inSection (x, y, z) && stateVisible (current[i])
+                                    && stateVisible (previousAt (i))
+                                ? Solid
+                                : AirEnclosed;
+              }
+      });
+      FloodOutside (region, size);
+      if (allFaces)
+        MarkSurfaceLayers (region, layer, size, pool);
+    }
+
   // Emission grid
   const int blocks = std::clamp (query.emissionBlocks, 1, 16);
   const size_t blockCount = static_cast<size_t> (blocks) * blocks * blocks;
@@ -400,17 +570,23 @@ ExtractGridFaces (const uint8_t *current, const uint8_t *previous,
                   int nz = z + dirs[d][2];
                   bool v = false;
                   if (nx >= 0 && ny >= 0 && nz >= 0 && nx < size
-                      && ny < size && nz < size && inSection (nx, ny, nz))
+                      && ny < size && nz < size)
                     {
                       size_t ni = index (nx, ny, nz);
-                      v = stateVisible (current[ni])
-                          && stateVisible (previousAt (ni));
+                      // The culling already classified the cells
+                      v = cull ? region[ni] == Solid
+                               : inSection (nx, ny, nz)
+                                     && stateVisible (current[ni])
+                                     && stateVisible (previousAt (ni));
                     }
                   neighbourStable[d] = v;
                   covered += v;
                 }
-              if (stable && covered == 6)
-                continue; // fully enclosed, never visible
+              // Fully enclosed: never visible, but with culling it may
+              // have to close the gaps behind the surface layer
+              const bool enclosed = stable && covered == 6;
+              if (enclosed && !(cull && allFaces))
+                continue;
 
               EmissionBlock *block = nullptr;
               if (emission && nowVisible)
@@ -430,21 +606,74 @@ ExtractGridFaces (const uint8_t *current, const uint8_t *previous,
               face.previous = wasVisible ? p : 0;
               for (int d = 0; d < 6; d++)
                 {
-                  if (allFaces || !stable || !neighbourStable[d])
+                  // Faces drawn without culling. They also emit the light
+                  // for the lab, culled or not, so the lighting stays the
+                  // same.
+                  const bool counted
+                      = !enclosed
+                        && (allFaces || !stable || !neighbourStable[d]);
+                  if (counted && block)
                     {
-                      face.face = static_cast<uint8_t> (d);
-                      face.ao = ambientOcclusion (x, y, z, d);
-                      list.push_back (face);
-                      counts[d]++;
-                      if (block)
+                      block->faces[s]++;
+                      block->sum[0] += x;
+                      block->sum[1] += y;
+                      block->sum[2] += z;
+                      block->total++;
+                    }
+
+                  bool emit = counted;
+                  face.flags = 0;
+                  if (cull)
+                    {
+                      const int nx = x + dirs[d][0];
+                      const int ny = y + dirs[d][1];
+                      const int nz = z + dirs[d][2];
+                      const bool outsideGrid = nx < 0 || ny < 0 || nz < 0
+                                               || nx >= size || ny >= size
+                                               || nz >= size;
+                      const size_t ni
+                          = outsideGrid ? 0 : index (nx, ny, nz);
+                      if (!stable)
                         {
-                          block->faces[s]++;
-                          block->sum[0] += x;
-                          block->sum[1] += y;
-                          block->sum[2] += z;
-                          block->total++;
+                          // Growing or vanishing: only in the outside air
+                          // or (with gaps) close to the surface
+                          emit = counted
+                                 && (region[i] == AirOutside
+                                     || (allFaces && layer[i] != 0));
+                        }
+                      else if (!allFaces)
+                        {
+                          // No gaps: only faces towards the outside air
+                          emit = counted
+                                 && (outsideGrid || region[ni] == AirOutside);
+                        }
+                      else if (layer[i] == 1)
+                        {
+                          // Surface layer with gaps: as without culling,
+                          // except the faces towards deeper cells (closed
+                          // by their full size faces, see below)
+                          emit = counted
+                                 && (outsideGrid || region[ni] != Solid
+                                     || layer[ni] == 1);
+                        }
+                      else
+                        {
+                          // Deeper cell: full size faces towards the surface
+                          // layer and towards cavities just below it close
+                          // the gaps between the surface cells, so nothing
+                          // behind them shows through
+                          emit = !outsideGrid
+                                 && (region[ni] == Solid ? layer[ni] == 1
+                                                         : layer[ni] != 0);
+                          face.flags = emit ? FaceFullSize : 0;
                         }
                     }
+                  if (!emit)
+                    continue;
+                  face.face = static_cast<uint8_t> (d);
+                  face.ao = ambientOcclusion (x, y, z, d);
+                  list.push_back (face);
+                  counts[d]++;
                 }
             }
       }
@@ -565,6 +794,7 @@ Automaton::ExtractLodFaces (FaceList &out, int factor, const FaceQuery &query,
 
   FaceQuery lodQuery;
   lodQuery.allFaces = false;
+  lodQuery.cullHidden = query.cullHidden;
   lodQuery.previous = PreviousState::Same;
   ExtractGridFaces (lod.data (), lod.data (), false, lodSize, lodQuery, pool,
                     out, nullptr);

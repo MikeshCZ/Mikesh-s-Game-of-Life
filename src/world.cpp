@@ -89,6 +89,7 @@ World::Launch ()
   FaceQuery jobQuery = query;
   jobQuery.previous
       = transitions ? PreviousState::LastStep : PreviousState::Same;
+  jobPrevious = jobQuery.previous;
   job = std::async (std::launch::async, [this, ruleCopy, wrap, jobQuery] {
     SetHighThreadPriority ();
     auto start = std::chrono::steady_clock::now ();
@@ -107,6 +108,7 @@ World::Collect ()
 {
   job.get ();
   std::swap (faces, jobFaces);
+  shownPrevious = jobPrevious;
   std::swap (lodFaces, jobLodFaces);
   std::swap (emission, jobEmission);
   shown.swap (jobShown);
@@ -140,6 +142,7 @@ World::Rebuild (PreviousState previous)
   shown = automaton.Cells ();
   stats = automaton.Stats ();
   facesChanged = true;
+  shownPrevious = previous;
   if (previous == PreviousState::Empty && transitions)
     {
       sinceChange = 0.0f;
@@ -150,6 +153,19 @@ World::Rebuild (PreviousState previous)
       // Nothing to animate
       lastDuration = 0.0f;
     }
+}
+
+void
+World::RefreshFaces ()
+{
+  // A running generation changes the previous state, take it over first
+  Finish ();
+  FaceQuery refreshQuery = query;
+  refreshQuery.previous = shownPrevious;
+  automaton.ExtractFaces (faces, refreshQuery, pool, &emission);
+  if (lodFactor > 1)
+    automaton.ExtractLodFaces (lodFaces, lodFactor, refreshQuery, pool);
+  facesChanged = true;
 }
 
 void
@@ -193,12 +209,16 @@ World::Clear ()
 }
 
 void
-World::Randomize (float coreFraction, float density)
+World::Randomize (float coreFraction, float density, unsigned int seed)
 {
   Finish ();
   automaton.Clear ();
-  std::random_device rd;
-  automaton.FillRandom (coreFraction, density, rd ());
+  if (seed == 0)
+    {
+      std::random_device rd;
+      seed = rd ();
+    }
+  automaton.FillRandom (coreFraction, density, seed);
   generation = 0;
   Rebuild (PreviousState::Empty);
 }
@@ -428,6 +448,45 @@ World::SetAllFaces (bool all)
     {
       query.allFaces = all;
       Rebuild (PreviousState::Same);
+    }
+}
+
+void
+World::SetViewer (Vector3 p, bool xray)
+{
+  // Box of the cells that can be shown (the kept part of a section)
+  const float n = static_cast<float> (automaton.Size ());
+  float low[3] = { 0.0f, 0.0f, 0.0f };
+  float high[3] = { n, n, n };
+  const Section &s = query.section;
+  const int axis = std::clamp (s.axis, 0, 2);
+  if (s.mode == SectionMode::Cut)
+    {
+      high[axis] = static_cast<float> (s.position + 1);
+    }
+  else if (s.mode == SectionMode::Slice)
+    {
+      low[axis] = static_cast<float> (s.position);
+      high[axis] = static_cast<float> (s.position + std::max (1, s.thickness));
+    }
+
+  // Hidden faces are only hidden for a camera outside of that box. The
+  // margin (in cells) is larger for switching culling on again, so moving
+  // along the border doesn't rebuild the faces all the time.
+  const float margin = query.cullHidden ? 0.5f : 1.5f;
+  const float c[3] = { p.x, p.y, p.z };
+  bool inside = true;
+  for (int a = 0; a < 3; a++)
+    {
+      if (c[a] < low[a] - margin || c[a] > high[a] + margin)
+        inside = false;
+    }
+
+  const bool cull = !xray && !inside;
+  if (cull != query.cullHidden)
+    {
+      query.cullHidden = cull;
+      RefreshFaces ();
     }
 }
 

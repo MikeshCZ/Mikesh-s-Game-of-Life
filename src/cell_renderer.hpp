@@ -20,7 +20,8 @@ struct CellRenderParams
 };
 
 // Draws the visible cell faces with GPU instancing: every face is one
-// 8 byte instance (see FaceInstance) expanded to a quad in the vertex shader.
+// 8 byte instance (see FaceInstance) expanded to an indexed quad (4 vertices)
+// in the vertex shader.
 // Outputs linear HDR color for the post processing.
 class CellRenderer
 {
@@ -56,6 +57,7 @@ private:
   {
     unsigned int vao = 0;
     unsigned int vbo = 0;
+    unsigned int ebo = 0; // the 6 indices of one quad
     size_t capacity = 0; // in faces
     size_t count = 0;
     size_t offsets[7] = {};
