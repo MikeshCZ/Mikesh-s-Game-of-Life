@@ -213,6 +213,7 @@ private:
   float sensitivity = 1.0f;
   bool invertY = false;
   bool looking = false;
+  Vector2 lookStart{}; // mouse position when looking started (cursor locked)
   bool panning = false;
   bool skipMouseDelta = false;
 

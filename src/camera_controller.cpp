@@ -20,6 +20,15 @@ constexpr float PlanarViewSize = 1.15f;
 constexpr float PlanarMaxZoom = 16.0f;  // 1 = the whole layer
 constexpr float PlanarZoomStep = 1.15f; // per notch of the wheel
 
+// Unlock the cursor and put it back where it was. raylib's EnableCursor
+// always moves it to the middle of the window.
+void
+ReleaseCursor (Vector2 position)
+{
+  EnableCursor ();
+  SetMousePosition (static_cast<int> (position.x),
+                    static_cast<int> (position.y));
+}
 
 // Does the ray from o along d (t >= 0) pass through the box?
 bool
@@ -576,9 +585,12 @@ CameraController::SetPlanar (bool enabled, Vector3 center)
 {
   planar = enabled;
   planarCenter = center;
+  // Unlock the cursor only when looking around locked it, otherwise the
+  // mouse would jump to the middle of the window
+  if (looking)
+    ReleaseCursor (lookStart);
   looking = false;
   panning = false;
-  EnableCursor ();
   ResetView ();
 }
 
@@ -762,6 +774,7 @@ CameraController::Update (float dt, bool mouseAllowed, bool keyboardAllowed,
       else
         {
           looking = true;
+          lookStart = GetMousePosition ();
           DisableCursor ();
           skipMouseDelta = true; // the first delta after locking jumps
         }
@@ -811,7 +824,7 @@ CameraController::Update (float dt, bool mouseAllowed, bool keyboardAllowed,
   if (looking && !IsMouseButtonDown (MOUSE_BUTTON_RIGHT))
     {
       looking = false;
-      EnableCursor ();
+      ReleaseCursor (lookStart);
     }
   if (panning && !IsMouseButtonDown (MOUSE_BUTTON_RIGHT)
       && !IsMouseButtonDown (MOUSE_BUTTON_MIDDLE))
