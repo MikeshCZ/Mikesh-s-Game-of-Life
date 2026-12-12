@@ -156,7 +156,7 @@ Press `F1` in the game for this list and `Esc` for the control panel.
 | `Shift` + `Left mouse` | Remove cells |
 | `V` | Orbit camera / free flight / cinematic flythrough |
 | `Right mouse` | Look around / rotate the orbit |
-| `Middle mouse` | Pan the orbit; a click (without dragging) makes the point under the mouse the new pivot, the view stays and rotating and zooming then go around it |
+| `Middle mouse` | Pan the orbit; a click (without dragging) makes the point under the mouse the new pivot: the camera stays and turns to it (the orthographic view slides), rotating and zooming then go around it; a double click goes back to the middle of the cube |
 | `Mouse wheel` | Zoom / flight speed |
 | `W` `A` `S` `D`, `E` `Q` | Fly, up and down (`Shift` faster, `Ctrl` slower) |
 | `O` | Automatic rotation (orbit) |
@@ -175,6 +175,8 @@ Press `F1` in the game for this list and `Esc` for the control panel.
 | `F2` | Hide the interface (for screenshots and videos) |
 | `Esc` | Control panel |
 | `F10` | Exit |
+
+The orthographic view can't be zoomed out so far that it shows anything outside the hall (from high up it looks in through the ceiling).
 
 The view cube in the top right corner turns with the camera. Click a face, an edge or a corner to look from there, drag it to rotate the view. The buttons below it reset the view and switch between the perspective and the orthographic projection. The X, Y and Z axes match the section axes.
 
@@ -228,6 +230,7 @@ Mostly for testing and making pictures:
 | `--screenshot file.png --delay S` | Save a screenshot after S seconds and quit |
 | `--ortho`, `--view NAME` | Orthographic view / look from front, back, left, right, top, bottom or iso |
 | `--pivot-click X Y`, `--cube-mouse U V` | Middle click at screen point X, Y after one second / pretend the mouse is over the view cube (U, V from 0 to 1) |
+| `--double-click` | Middle double click (back to the middle of the cube) after two seconds |
 | `--seed N`, `--stop-at G` | Same random fill every time / pause at generation G (repeatable pictures) |
 
 ## Credits

@@ -132,6 +132,7 @@ struct DevOptions
   bool ortho = false;
   std::string view;       // view from: front, back, left, right, top, ...
   Vector2 pivotClick{ -1.0f, -1.0f }; // middle click here after 1 second
+  bool doubleClick = false;           // middle double click after 2 seconds
   Vector2 cubeMouse{ -1.0f, -1.0f };  // pretend the mouse is here: 0..1
                                       // across the view cube
 };
@@ -198,6 +199,8 @@ ParseArguments (int argc, char **argv)
           o.pivotClick.x = static_cast<float> (std::atof (argv[++i]));
           o.pivotClick.y = static_cast<float> (std::atof (argv[++i]));
         }
+      else if (arg == "--double-click")
+        o.doubleClick = true;
       else if (arg == "--cube-mouse" && i + 2 < argc)
         {
           o.cubeMouse.x = static_cast<float> (std::atof (argv[++i]));
@@ -432,6 +435,7 @@ main (int argc, char **argv)
   CameraController camera;
   camera.Setup (GridCenter, WorldSize);
   camera.SetBounds (lab.BoundsMin (), lab.BoundsMax ());
+  camera.SetHall (lab.HallMin (), lab.HallMax ());
   camera.SetOrbitSphere (lab.SphereCenter (), lab.SphereRadius ());
   camera.Zoom (dev.zoom);
   if (dev.yaw < 999.0f || dev.pitch < 999.0f)
@@ -669,6 +673,8 @@ main (int argc, char **argv)
                            fakeMouse || !panelWantsMouse);
         }
       const bool cameraMouse = !uiWantsMouse || camera.IsLooking ();
+      camera.SetAspect (static_cast<float> (GetScreenWidth ())
+                        / std::max (GetScreenHeight (), 1));
       const Camera3D viewBefore = camera.GetCamera ();
       camera.Update (dt, cameraMouse, !ui.IsTyping (), !alt);
       // Middle click: the point under the mouse becomes the orbit pivot
@@ -679,6 +685,11 @@ main (int argc, char **argv)
         {
           camera.SetPivot (pickPivot (dev.pivotClick, viewBefore));
           dev.pivotClick = { -1.0f, -1.0f };
+        }
+      if (dev.doubleClick && elapsed > 2.0f)
+        {
+          camera.FocusCenter ();
+          dev.doubleClick = false;
         }
       Camera3D view = camera.GetCamera ();
       // An orthographic camera has no single eye: shading and the culling

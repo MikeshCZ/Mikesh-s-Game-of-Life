@@ -49,10 +49,25 @@ struct MeshBuilder
     colors.insert (colors.end (), { c.r, c.g, c.b, c.a });
   }
 
-  // Quad a-b-c-d, wound so that its front side faces `facing`
+  // Quad a-b-c-d, wound so that its front side faces `facing`. Quads on
+  // the outer surface of the hall facing out (backs of pillars, tops of the
+  // ceiling beams, ...) are left out: nothing sees them from inside, and a
+  // zoomed out orthographic view looking in from outside must not either.
   void Quad (Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 facing,
              Color col)
   {
+    {
+      const Vector3 m = Vector3Scale (
+          Vector3Add (Vector3Add (a, b), Vector3Add (c, d)), 0.25f);
+      const float eps = 1e-3f;
+      if ((facing.x > 0.5f && m.x >= HallHalf - eps)
+          || (facing.x < -0.5f && m.x <= -HallHalf + eps)
+          || (facing.z > 0.5f && m.z >= HallHalf - eps)
+          || (facing.z < -0.5f && m.z <= -HallHalf + eps)
+          || (facing.y > 0.5f && m.y >= CeilingHeight - eps)
+          || (facing.y < -0.5f && m.y <= eps))
+        return;
+    }
     Vector3 n = Vector3CrossProduct (Vector3Subtract (b, a),
                                      Vector3Subtract (c, a));
     if (Vector3DotProduct (n, facing) < 0.0f)
@@ -348,6 +363,18 @@ BuildLab (MeshBuilder &b, MeshBuilder &floor, Vector3 cubeMin, float cubeSize,
                Mat (60, 150, 255, MatScreen));
       }
 }
+}
+
+Vector3
+Lab::HallMin () const
+{
+  return { -HallHalf, 0.0f, -HallHalf };
+}
+
+Vector3
+Lab::HallMax () const
+{
+  return { HallHalf, CeilingHeight, HallHalf };
 }
 
 bool

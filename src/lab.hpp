@@ -53,6 +53,9 @@ public:
   // Brightness of the lab's own lights (1 = default)
   void SetLightStrength (float strength);
 
+  // The hall itself: walls, floor and ceiling
+  Vector3 HallMin () const;
+  Vector3 HallMax () const;
   // Inner bounds of the hall (for keeping the camera inside)
   Vector3 BoundsMin () const { return boundsMin; }
   Vector3 BoundsMax () const { return boundsMax; }

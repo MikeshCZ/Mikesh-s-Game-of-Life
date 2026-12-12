@@ -13,7 +13,8 @@ enum class ViewMode
 //
 // Orbit: right mouse drag rotates, middle mouse drag (or Shift + right drag)
 //        pans, mouse wheel zooms, a middle click picks a new pivot (see
-//        TakePivotClick). Optionally with an orthographic projection.
+//        TakePivotClick), a middle double click goes back to the middle of
+//        the scene. Optionally with an orthographic projection.
 // Fly:   hold the right mouse button to look around, WASD to move, E/Q up
 //        and down, Shift faster, Ctrl slower, mouse wheel changes the speed.
 // Cinematic: follows a looping spline; moving or looking around takes over
@@ -62,13 +63,16 @@ public:
   // Middle mouse click (without dragging) since the last call: the screen
   // position. The caller finds the point under it and calls SetPivot.
   bool TakePivotClick (Vector2 &screenPosition);
-  // Orbit around this point from now on. The view doesn't move: the pivot
-  // may lie off the middle of the screen, rotating and zooming keep it in
-  // its place.
+  // Orbit around this point from now on. The camera stays where it is and
+  // turns smoothly until the point is in the middle of the screen (the
+  // orthographic view slides instead).
   void SetPivot (Vector3 point);
+  // Smoothly back to the default pivot (the middle of the scene) at the
+  // default distance, keeping the view direction (middle double click)
+  void FocusCenter ();
   Vector3 Pivot () const { return pivot; }
-  // How visible the pivot marker should be (0..1): while rotating or
-  // panning and shortly after
+  // How visible the pivot marker should be (0..1): shown when the pivot
+  // changes, fading out over 5 seconds
   float PivotMarker () const;
   // Turn smoothly so the camera looks from this direction (from the pivot
   // towards the eye), e.g. (0, 0, 1) = from the front, with the pivot in the
@@ -93,6 +97,16 @@ public:
   float FlySpeed () const { return flySpeed; }
   void SetMouseSensitivity (float s) { sensitivity = s; }
   void SetInvertY (bool invert) { invertY = invert; }
+  // The room: an orthographic view is never zoomed out so far that it shows
+  // anything outside of it
+  void SetHall (Vector3 min, Vector3 max)
+  {
+    hasHall = true;
+    hallMin = min;
+    hallMax = max;
+  }
+  // Width / height of the view (for the size limit of the orthographic view)
+  void SetAspect (float widthOverHeight) { aspect = widthOverHeight; }
   // Vertical field of view in degrees (the cinematic flight uses a bit less)
   void SetFov (float degrees) { fovy = degrees; }
 
@@ -115,13 +129,16 @@ private:
   // Multiply the distance and the offsets (zoom towards the pivot)
   void ScaleOrbit (float factor);
   // Height of the orthographic view, matching the perspective framing of
-  // the pivot at the orbit distance
+  // the pivot at the orbit distance, but never showing anything outside
+  // the hall
   float OrthoHeight () const;
+  Vector3 OrthoEye () const;
   // How far behind the pivot the orthographic camera sits
   float OrthoEyeDistance () const;
   // Smooth move of the orbit to a new pose
   // (also moves the pivot to the middle of the screen)
-  void StartAnimation (float newYaw, float newPitch);
+  void StartAnimation (float newYaw, float newPitch, Vector3 newPivot,
+                       float newDistance);
   void UpdateAnimation (float dt);
   // Nearest point inside the orbit sphere
   Vector3 ClampToSphere (Vector3 point) const;
@@ -185,12 +202,18 @@ private:
   bool skipMouseDelta = false;
 
   bool orthographic = false;
+  float aspect = 16.0f / 9.0f;
+  bool hasHall = false;
+  Vector3 hallMin{ 0, 0, 0 };
+  Vector3 hallMax{ 0, 0, 0 };
 
   // Middle click detection
   bool middleDown = false;
   Vector2 middleStart{ 0, 0 };
   float middleTravel = 0.0f;
   Vector3 middlePivot{ 0, 0, 0 }; // pivot when the button went down
+  double lastClickTime = -1.0;    // of the last middle click (double click)
+  Vector2 lastClickPosition{ 0, 0 };
   bool pivotClick = false;
   Vector2 pivotClickPosition{ 0, 0 };
 
@@ -200,4 +223,8 @@ private:
   float startYaw = 0.0f, endYaw = 0.0f;
   float startPitch = 0.0f, endPitch = 0.0f;
   float startOffsetRight = 0.0f, startOffsetUp = 0.0f;
+  Vector3 startPivot{ 0, 0, 0 }, endPivot{ 0, 0, 0 };
+  float startDistance = 0.0f, endDistance = 0.0f;
+  bool turning = false;      // the eye stays at turnEye (SetPivot)
+  Vector3 turnEye{ 0, 0, 0 };
 };
