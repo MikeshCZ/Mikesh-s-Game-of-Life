@@ -2,6 +2,8 @@
 
 # Mikesh's Game of Life 3D
 
+English | [Česky](README.cs.md)
+
 A true three-dimensional cellular automaton running inside a sci-fi containment laboratory. Written in C++17 with [raylib](https://www.raylib.com/) and custom GLSL shaders.
 
 ![Mikesh's Game of Life 3D](screenshot.jpg)
@@ -15,13 +17,14 @@ The rules are multi-state ("Generations"): a cell that dies does not disappear a
 ## Features
 
 - **3D cellular automaton** from 16³ to 256³ cells. The simulation runs in the background on all CPU cores, so the view stays smooth even with millions of cells.
-- **Multi-state rules** in the `survive/born/states/neighbourhood` notation, 16 presets and a live rule editor.
+- **The classic 2D game** as a second mode: a single layer of cells seen from above, with its own 14 presets (Conway's Life, HighLife, Brian's Brain, ...).
+- **Multi-state rules** in the `survive/born/states/neighbourhood` notation, 16 presets for the cube and a live rule editor.
 - **Glowing neon cells** with smooth transitions: new cells grow, dying cells shrink and colors blend between generations.
 - **A laboratory lit by the cells**: HDR rendering, bloom, AgX tone mapping, mirror reflections in the floor, volumetric fog and voxel ambient occlusion.
-- **Look inside**: x-ray view, a section that cuts the cube or shows a single slice along any axis, filter for alive or dying cells.
+- **Look inside**: x-ray view, a section that cuts the cube or shows a single slice along any axis, filter for alive or dying cells, a grid along the cell borders.
 - **Draw cells with the mouse** directly in 3D.
-- **Three cameras**: orbit, free flight and a cinematic flythrough.
-- **Control panel** for everything, settings are saved to `config.ini`.
+- **Three cameras**: orbit, free flight and a cinematic flythrough, plus a view cube for quick views.
+- **Control panel** for everything: every setting can be saved to `config.ini` and every tab can be reset to its defaults.
 
 | Section through the cube | X-ray view |
 | --- | --- |
@@ -38,9 +41,9 @@ A rule is written as `survive/born/states/neighbourhood`, for example `4/4/5/M`:
 | survive | Numbers of alive neighbours with which an alive cell stays alive. A list and ranges are allowed: `2,6,9` or `4-7`. |
 | born | Numbers of alive neighbours with which a dead cell becomes alive. |
 | states | `2` is the classic alive / dead. With more states an alive cell that does not survive goes through `states - 2` dying states before it is dead. Only alive cells count as neighbours. |
-| neighbourhood | `M` (Moore) counts all 26 surrounding cells, `N` (von Neumann) only the 6 face neighbours. |
+| neighbourhood | `M` (Moore) counts all 26 surrounding cells, `N` (von Neumann) only the 6 face neighbours. In the 2D game it is 8 and 4. |
 
-Built-in presets (each comes with a random fill that suits it):
+Built-in presets of the cube (each comes with a random fill that suits it):
 
 | Preset | Rule |
 | --- | --- |
@@ -60,6 +63,25 @@ Built-in presets (each comes with a random fill that suits it):
 | Slow Decay | `1,4,8,11,13-26/13-26/5/M` |
 | Stable Structures | `13-26/14-19/2/M` |
 | von Neumann Builder | `1-3/1,4-5/5/N` |
+
+Built-in presets of the 2D game:
+
+| Preset | Rule |
+| --- | --- |
+| Conway's Life | `2-3/3/2/M` |
+| HighLife | `2-3/3,6/2/M` |
+| Day & Night | `3-4,6-8/3,6-8/2/M` |
+| Seeds | `/2/2/M` |
+| Life without Death | `0-8/3/2/M` |
+| Maze | `1-5/3/2/M` |
+| Coral | `4-8/3/2/M` |
+| 2x2 | `1-2,5/3,6/2/M` |
+| Diamoeba | `5-8/3,5-8/2/M` |
+| Brian's Brain | `/2/3/M` |
+| Star Wars | `3-5/2/4/M` |
+| Frogs | `1-2/3-4/3/M` |
+| Sticks | `3-6/2/6/M` |
+| Lava | `1-5/4-8/8/M` |
 
 ## Building
 
@@ -143,7 +165,7 @@ make config=release_x64
 
 ## Controls
 
-Press `F1` in the game for this list and `Esc` for the control panel.
+Press `F1` in the game for this list (the help opens next to the control panel and can be dragged by its title bar) and `Esc` for the control panel.
 
 | Key | Action |
 | --- | --- |
@@ -189,10 +211,12 @@ When the grid is empty, new cells are drawn on the section plane (if a section i
 
 | Tab | Contents |
 | --- | --- |
-| SIM | Start, step, random fill, clear, speed, size and density of the random fill, grid size, statistics |
+| SIM | 3D cube / 2D game, start, step, random fill, clear, speed, size and density of the random fill, grid size, statistics |
 | RULE | Preset, rule as text, toggles for the survive / born neighbour counts, number of states, neighbourhood, wrap around edges |
-| VIEW | Camera mode, automatic rotation, cell filter, x-ray, section (mode, axis, position, slice thickness), gap between cells, cell grid (opacity, line width) |
-| GFX | Bloom, exposure, light of the cells and of the lab, fog, resolution, reflections, anti-aliasing, smooth transitions, music, fullscreen |
+| VIEW | Camera mode, automatic rotation, orthographic view, mouse speed and invert Y, cell filter, x-ray, section (mode, axis, position, slice thickness), gap between cells, cell grid (opacity, line width) |
+| GFX | Bloom, exposure, light of the cells and of the lab, fog, resolution, reflections, anti-aliasing, smooth transitions, window / fullscreen, window size, field of view, FPS limit, vsync, music, intro, the graphics card in use |
+
+The cell grid draws lines along the cell borders on the three walls of the cube on the far side from the camera, under the cells of the 2D game and on the section plane. The cells cover it, so it shows in the empty places. The line width is in screen pixels, so it does not change with the distance.
 
 The control panel is open when the game starts (after the intro). At the bottom of every tab, **SAVE TO CONFIG.INI** writes the settings to `config.ini` and **RESET DEFAULTS** sets the values of that tab back to the defaults (the table below). The reset of the SIM tab keeps the 3D / 2D choice and only moves the grid size slider, *APPLY* then restarts the world with it. The reset of the RULE tab picks the default rule as if it was chosen from the preset list.
 
@@ -229,24 +253,35 @@ The start-up settings live in `config.ini` next to the executable (`bin/Debug` o
 | `sectionPosition`, `sectionThickness` | -1, 1 | Section position in cells (-1 = middle of the grid), layers of the slice (1 - 16) |
 | `gridOpacity`, `gridWidth` | 0.3, 1 | Lines along the cell borders on the far walls of the cube, under the 2D game and on the section plane: opacity (0 - 1, 0 = off), width in pixels (0.5 - 4) |
 
-If the game runs slowly with a large grid, lower `renderScale` or turn off `reflections`.
+## Performance
+
+If the game runs slowly with a large grid, lower `renderScale` (*RESOLUTION* in the GFX tab) or turn off `reflections`.
+
+**Notebooks with two graphics cards.** Windows often runs OpenGL programs on the slow integrated graphics. The game asks the NVIDIA and AMD drivers for the fast card, and the GFX tab shows which card draws the game (*GPU*). If it still shows the integrated one (Intel or AMD Radeon Graphics), choose the game in Windows Settings → System → Display → Graphics and set it to *High performance*, or pick the high-performance NVIDIA processor for it in the NVIDIA Control Panel. On battery or in a silent power mode the graphics card also runs much slower.
 
 ## Command line options
 
-Mostly for testing and making pictures:
+Mostly for testing and making pictures. They are not saved to `config.ini` by themselves, but a value they change in the control panel is saved with *SAVE TO CONFIG.INI*.
 
 | Option | Effect |
 | --- | --- |
 | `--no-intro`, `--mute` | Skip the intro, no music |
 | `--preset N`, `--size N` | Start with preset number N (from 0) / grid size N |
-| `--cinematic`, `--no-hud` | Start the flythrough, hide the interface |
-| `--screenshot file.png --delay S` | Save a screenshot after S seconds and quit |
+| `--resize N` | Change the grid size to N after one second |
+| `--cinematic`, `--fly`, `--no-hud` | Start the flythrough / free flight, hide the interface |
+| `--menu N`, `--show-help` | Open the control panel on tab N (0 = SIM ... 3 = GFX) / open the help |
+| `--screenshot file.png --delay S` | Save a screenshot after S seconds and quit (the control panel stays closed unless `--menu` is given) |
 | `--ortho`, `--view NAME` | Orthographic view / look from front, back, left, right, top, bottom or iso |
+| `--yaw A`, `--pitch A`, `--zoom F` | Camera direction in radians / multiply the orbit distance (< 1 = closer) |
+| `--xray`, `--gap G` | X-ray view / gap between cells (0 - 0.45) |
+| `--section cut\|slice`, `--section-axis N`, `--section-pos P` | Section mode, axis (0 = X, 1 = Y, 2 = Z) and position in cells |
+| `--bloom B`, `--fog D`, `--lablight L`, `--celllight C`, `--reflections 0\|1` | Override these graphics settings |
 | `--pivot-click X Y`, `--cube-mouse U V` | Middle click at screen point X, Y after one second / pretend the mouse is over the view cube (U, V from 0 to 1) |
 | `--double-click` | Middle double click (back to the middle of the cube) after two seconds |
 | `--2d`, `--toggle-2d S` | Start in the 2D game / switch between 3D and 2D after S seconds |
 | `--zoom-at X Y F` | 2D game: zoom by F at screen point X, Y after one second (like the mouse wheel) |
 | `--seed N`, `--stop-at G` | Same random fill every time / pause at generation G (repeatable pictures) |
+| `--paint-demo` | Empty grid, a slice to draw on, and the mouse draws a circle |
 
 ## Credits
 
