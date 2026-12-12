@@ -1,40 +1,82 @@
 {
+    // Build with premake + make (see build/premake5.lua).
+    // The make target is the project name, which premake takes from the name
+    // of the repository folder.
     "version": "2.0.0",
     "tasks": [
         {
-            "label": "init",
-            "type": "shell",
-            "command": "[ ! -d 'build' ] && mkdir build ; cd build && cmake .. -DCMAKE_BUILD_TYPE=Debug",
-            "group": "build",
-            "presentation": {
-                "reveal": "always",
-                "panel": "dedicated"
+            "label": "build debug",
+            "type": "process",
+            "command": "make",
+            "windows": {
+                "command": "mingw32-make.exe",
+                "args": ["${workspaceFolderBasename}", "config=debug_x64", "-j8"]
             },
+            "linux": {
+                "args": ["${workspaceFolderBasename}", "config=debug_x64", "-j8"]
+            },
+            "osx": {
+                "args": ["${workspaceFolderBasename}", "config=debug_arm64", "-j8"]
+            },
+            "options": { "cwd": "${workspaceFolder}" },
+            "group": { "kind": "build", "isDefault": true },
+            "problemMatcher": ["$gcc"],
+            "dependsOn": ["UpdateMake"]
+        },
+        {
+            "label": "build release",
+            "type": "process",
+            "command": "make",
+            "windows": {
+                "command": "mingw32-make.exe",
+                "args": ["${workspaceFolderBasename}", "config=release_x64", "-j8"]
+            },
+            "linux": {
+                "args": ["${workspaceFolderBasename}", "config=release_x64", "-j8"]
+            },
+            "osx": {
+                "args": ["${workspaceFolderBasename}", "config=release_arm64", "-j8"]
+            },
+            "options": { "cwd": "${workspaceFolder}" },
+            "group": "build",
+            "problemMatcher": ["$gcc"],
+            "dependsOn": ["UpdateMake"]
+        },
+        {
+            "label": "Clean",
+            "type": "process",
+            "command": "make",
+            "windows": { "command": "mingw32-make.exe" },
+            "args": ["clean"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "group": "build",
+            "problemMatcher": ["$gcc"],
+            "dependsOn": ["UpdateMake"]
+        },
+        {
+            // Regenerates the makefiles (downloads raylib on the first run)
+            "label": "UpdateMake",
+            "type": "process",
+            "command": "./premake5",
+            "args": ["gmake"],
+            "windows": { "command": "./premake5.exe" },
+            "osx": { "command": "./premake5.osx" },
+            "options": { "cwd": "${workspaceFolder}/build/" },
+            "group": "build",
+            "problemMatcher": [],
+            "dependsOn": ["Generate compile_commands.json"]
+        },
+        {
+            // build/compile_commands.json for clangd / IntelliSense
+            "label": "Generate compile_commands.json",
+            "type": "process",
+            "command": "./premake5",
+            "args": ["ecc"],
+            "windows": { "command": "./premake5.exe" },
+            "osx": { "command": "./premake5.osx" },
+            "options": { "cwd": "${workspaceFolder}/build/" },
+            "group": "build",
             "problemMatcher": []
-        },
-        {
-            "label": "build-win",
-            "type": "shell",
-            "command": "cd build; ninja",
-            "group": "build",
-            "presentation": {
-                "reveal": "always",
-                "panel": "dedicated"
-            },
-            "problemMatcher": [],
-            "dependsOn": "init"
-        },
-        {
-            "label": "build-mac",
-            "type": "shell",
-            "command": "cd build && make -j8",
-            "group": "build",
-            "presentation": {
-                "reveal": "always",
-                "panel": "dedicated"
-            },
-            "problemMatcher": [],
-            "dependsOn": "init"
         }
     ]
 }

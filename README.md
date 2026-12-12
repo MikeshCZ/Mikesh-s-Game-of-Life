@@ -63,41 +63,84 @@ Built-in presets (each comes with a random fill that suits it):
 
 ## Building
 
+The project is built with [premake](https://premake.github.io/), which generates makefiles (or a Visual Studio solution). Everything needed is in the repository:
+
+| Folder | Contents |
+| --- | --- |
+| `src/` | Source code of the game |
+| `include/raygui/` | [raygui](https://github.com/raysan5/raygui) 4.0 with its "cyber" style |
+| `assets/` | Music and shaders, copied next to the binary after every build |
+| `build/` | `premake5.lua`, premake binaries for macOS, Windows and Linux, the `ecc` module for `compile_commands.json` |
+| `build/external/` | [raylib](https://github.com/raysan5/raylib) (master), downloaded by premake on the first run |
+| `bin/Debug/`, `bin/Release/` | The built game together with `assets/` and `config.ini` |
+
 Requirements:
 
-- C++17 compiler and [CMake](https://cmake.org/) 3.25 or newer.
+- A C++17 compiler with make, or Visual Studio 2022 on Windows.
 - A graphics card with OpenGL 3.3 (on macOS OpenGL 4.1, which every Mac has).
-- Internet connection for the first build: CMake downloads and builds [raylib](https://github.com/raysan5/raylib) 6.2 automatically. [raygui](https://github.com/raysan5/raygui) is already part of the `ext` folder.
+- Internet connection for the first run of premake (it downloads raylib).
+
+The configurations are `debug_x64`, `debug_arm64`, `release_x64` and `release_arm64`. The name of the game binary comes from the name of the repository folder.
 
 ### macOS
 
 ```sh
-cmake -S . -B build
-cmake --build build -j
-./build/Mikesh-s-Game-of-Life
+cd build
+./premake5.osx gmake
+cd ..
+make config=release_arm64        # Intel Mac: config=release_x64
+./bin/Release/Mikesh-s-Game-of-Life
 ```
 
 ### Windows (MSYS2)
 
-Install [MSYS2](https://www.msys2.org/), open the UCRT64 terminal and install the tools:
+Install [MSYS2](https://www.msys2.org/), open the UCRT64 terminal and install the compiler and make:
 
 ```sh
-pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-make
 ```
 
 Then build and run:
 
 ```sh
-cmake -S . -B build -G Ninja
-cmake --build build
-./build/Mikesh-s-Game-of-Life.exe
+cd build
+./premake5.exe gmake
+cd ..
+mingw32-make config=release_x64
+./bin/Release/Mikesh-s-Game-of-Life.exe
+```
+
+The release build on Windows runs without a console window.
+
+### Windows (Visual Studio)
+
+```bat
+cd build
+premake5.exe vs2022
+```
+
+Then open `Mikesh-s-Game-of-Life.sln` in the repository folder.
+
+### Linux
+
+GLFW needs the X11 and OpenGL development packages, on Debian / Ubuntu for example:
+
+```sh
+sudo apt install build-essential libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev
+cd build
+./premake5 gmake
+cd ..
+make config=release_x64
+./bin/Release/Mikesh-s-Game-of-Life
 ```
 
 ### Notes
 
-- To use a raylib that is already installed instead of downloading it, configure with `-DUSE_SYSTEM_RAYLIB=ON`.
-- The `.vscode` folder contains build tasks and launch configurations for both systems. They build in Debug mode, which is fine: the simulation code is always compiled with optimizations.
-- The music, the shaders and `config.ini` are looked up next to the executable, so the game can be started from any folder.
+- raylib is downloaded from its master branch into `build/external/raylib-master`. Delete that folder and run premake again to get a newer raylib.
+- `--graphics=opengl43` (e.g. `./premake5.osx gmake --graphics=opengl43`) builds raylib for OpenGL 4.3 instead of 3.3.
+- `./premake5.osx ecc` (or `premake5.exe ecc`, `./premake5 ecc`) writes `build/compile_commands.json` for clangd.
+- The `.vscode` folder contains build tasks and launch configurations for macOS, Windows and Linux. They run premake and make automatically. Debug builds are fine for playing: the simulation code is always compiled with optimizations.
+- The game looks for `assets/` and `config.ini` next to its binary, so it can be started from any folder.
 
 ## Controls
 
@@ -145,7 +188,7 @@ When the grid is empty, new cells are drawn on the section plane (if a section i
 
 ## Config file
 
-The start-up settings live in `config.ini` next to the executable. The file is created on the first start and new keys are added automatically. `SAVE SETTINGS` in the GFX tab writes the current state into it.
+The start-up settings live in `config.ini` next to the executable (`bin/Debug` or `bin/Release`). The file is created on the first start and new keys are added automatically. `SAVE SETTINGS` in the GFX tab writes the current state into it.
 
 | Key | Default | Meaning |
 | --- | --- | --- |

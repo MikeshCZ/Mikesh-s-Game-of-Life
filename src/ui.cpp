@@ -7,7 +7,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "../ext/raygui-4.0/src/raygui.h"
+#include "raygui/raygui.h"
 
 namespace
 {

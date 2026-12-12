@@ -204,8 +204,8 @@ main (int argc, char **argv)
 {
   DevOptions dev = ParseArguments (argc, argv);
 
-  // Run from the executable's folder so audio, shaders and config.ini are
-  // found no matter where the game was started from
+  // Run from the executable's folder so assets/ and config.ini are found no
+  // matter where the game was started from
   ChangeDirectory (GetApplicationDirectory ());
 
   // ####################
@@ -258,7 +258,7 @@ main (int argc, char **argv)
 
   // ---------- Audio ----------
   InitAudioDevice ();
-  Music music = LoadMusicStream ("audio/music.ogg");
+  Music music = LoadMusicStream ("assets/music/music.ogg");
   bool musicLoaded = IsMusicValid (music);
   if (musicLoaded)
     {
@@ -292,7 +292,7 @@ main (int argc, char **argv)
   ThreadPool pool;
   std::unique_ptr<World> world;
   CellRenderer cells;
-  if (!cells.Load ("shaders/cells.vs", "shaders/cells.fs"))
+  if (!cells.Load ("assets/shaders/cells.vs", "assets/shaders/cells.fs"))
     {
       TraceLog (LOG_ERROR, "Failed to load the cell shaders");
     }
@@ -350,13 +350,13 @@ main (int argc, char **argv)
   renderParams.fogDensity = 0.0f; // the volumetric fog takes care of it
 
   PostProcess post;
-  if (!post.Load ("shaders"))
+  if (!post.Load ("assets/shaders"))
     {
       TraceLog (LOG_ERROR, "Failed to load the post processing shaders");
     }
   Lab lab;
-  if (!lab.Load ("shaders/lab.vs", "shaders/lab.fs", GridOrigin, WorldSize,
-                 settings.labLightStrength))
+  if (!lab.Load ("assets/shaders/lab.vs", "assets/shaders/lab.fs", GridOrigin,
+                 WorldSize, settings.labLightStrength))
     {
       TraceLog (LOG_ERROR, "Failed to load the laboratory shaders");
     }
