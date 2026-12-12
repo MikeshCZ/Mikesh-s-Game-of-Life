@@ -194,11 +194,11 @@ When the grid is empty, new cells are drawn on the section plane (if a section i
 | VIEW | Camera mode, automatic rotation, cell filter, x-ray, section (mode, axis, position, slice thickness), gap between cells |
 | GFX | Bloom, exposure, light of the cells and of the lab, fog, resolution, reflections, anti-aliasing, smooth transitions, music, fullscreen |
 
-The control panel is open when the game starts (after the intro). The **SAVE SETTINGS** button at the bottom of every tab writes the settings to `config.ini`.
+The control panel is open when the game starts (after the intro). At the bottom of every tab, **SAVE TO CONFIG.INI** writes the settings to `config.ini` and **RESET DEFAULTS** sets the values of that tab back to the defaults (the table below). The reset of the SIM tab keeps the 3D / 2D choice and only moves the grid size slider, *APPLY* then restarts the world with it. The reset of the RULE tab picks the default rule as if it was chosen from the preset list.
 
 ## Config file
 
-The start-up settings live in `config.ini` next to the executable (`bin/Debug` or `bin/Release`). The file is created on the first start and new keys are added automatically. `SAVE SETTINGS` at the bottom of the control panel writes the current state into it. Values outside the allowed range are clamped when the game starts; the ranges are the same as the sliders in the control panel. Everything in the file can also be set in the control panel.
+The start-up settings live in `config.ini` next to the executable (`bin/Debug` or `bin/Release`). The file is created on the first start and new keys are added automatically. `SAVE TO CONFIG.INI` at the bottom of the control panel writes the current state into it. Values outside the allowed range are clamped when the game starts; the ranges are the same as the sliders in the control panel. Everything in the file can also be set in the control panel.
 
 | Key | Default | Meaning |
 | --- | --- | --- |

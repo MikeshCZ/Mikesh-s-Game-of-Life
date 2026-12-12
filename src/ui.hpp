@@ -140,9 +140,15 @@ private:
   }
   void Heading (Layout &l, const char *title);
   void RuleChanged (UiState &state, UiActions &actions);
+  // RESET DEFAULTS: the values of the open tab back to the defaults of
+  // Settings (applied through actions, like the controls do)
+  void ResetTab (UiState &state, Settings &settings, const UiInfo &info,
+                 UiActions &actions);
 
   Font font{};
-  Rectangle helpBounds{ 60, 60, 760, 580 };
+  Rectangle helpBounds{ 400, 36, 760, 580 };
+  bool helpWasOpen = false; // help open in the last frame
+  bool helpMoved = false;   // dragged by the user: stays where it was put
   bool dragHelp = false;
   Vector2 dragOffset{};
 

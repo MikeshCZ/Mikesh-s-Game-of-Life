@@ -96,6 +96,28 @@ StyleColor (int property)
   return GetColor (static_cast<unsigned int> (GuiGetStyle (DEFAULT, property)));
 }
 
+// Opacity of the HUD bars and of the windows (the scene shows through)
+constexpr float BarOpacity = 0.82f;
+
+// GuiWindowBox with a see-through body and title bar, like the HUD bars.
+// The controls inside stay opaque.
+int
+TranslucentWindowBox (Rectangle bounds, const char *title)
+{
+  const int background = GuiGetStyle (DEFAULT, BACKGROUND_COLOR);
+  const int header = GuiGetStyle (STATUSBAR, BASE_COLOR_NORMAL);
+  auto faded = [] (int color) {
+    return ColorToInt (
+        Fade (GetColor (static_cast<unsigned int> (color)), BarOpacity));
+  };
+  GuiSetStyle (DEFAULT, BACKGROUND_COLOR, faded (background));
+  GuiSetStyle (STATUSBAR, BASE_COLOR_NORMAL, faded (header));
+  const int result = GuiWindowBox (bounds, title);
+  GuiSetStyle (DEFAULT, BACKGROUND_COLOR, background);
+  GuiSetStyle (STATUSBAR, BASE_COLOR_NORMAL, header);
+  return result;
+}
+
 const char *
 FilterName (CellFilter filter)
 {
@@ -238,6 +260,18 @@ Ui::Draw (UiState &state, Settings &settings, const UiInfo &info,
 {
   if (state.messageTime > 0.0f)
     state.messageTime -= GetFrameTime ();
+  // The help opens next to the control panel (it would cover it, both are
+  // see-through), unless it was dragged somewhere else
+  if (state.helpOpen && !helpWasOpen && !helpMoved)
+    {
+      const Rectangle panel = PanelBounds ();
+      const float right = static_cast<float> (GetScreenWidth ()) - 10.0f;
+      helpBounds.x = std::max (
+          std::min (panel.x + panel.width + 10.0f, right - helpBounds.width),
+          10.0f);
+      helpBounds.y = panel.y;
+    }
+  helpWasOpen = state.helpOpen;
   if (state.hudHidden)
     {
       presetEdit = ruleTextEdit = statesEdit = sizeEdit = false;
@@ -268,7 +302,7 @@ Ui::DrawHud (const UiState &state, const UiInfo &info)
 {
   const float w = static_cast<float> (GetScreenWidth ());
   const float h = static_cast<float> (GetScreenHeight ());
-  const Color background = Fade (StyleColor (BACKGROUND_COLOR), 0.82f);
+  const Color background = Fade (StyleColor (BACKGROUND_COLOR), BarOpacity);
   const Color line = StyleColor (BORDER_COLOR_NORMAL);
   const Color text = StyleColor (TEXT_COLOR_NORMAL);
   const Color bright = StyleColor (TEXT_COLOR_FOCUSED);
@@ -342,6 +376,7 @@ Ui::DrawHelp (UiState &state)
                                           helpBounds.width - 30, 24 }))
     {
       dragHelp = true;
+      helpMoved = true;
       dragOffset = { mouse.x - helpBounds.x, mouse.y - helpBounds.y };
     }
   if (dragHelp)
@@ -352,7 +387,7 @@ Ui::DrawHelp (UiState &state)
         dragHelp = false;
     }
 
-  if (GuiWindowBox (helpBounds, "#193#HELP"))
+  if (TranslucentWindowBox (helpBounds, "#193#HELP"))
     {
       state.helpOpen = false;
     }
@@ -406,7 +441,7 @@ Ui::DrawPanel (UiState &state, Settings &settings, const UiInfo &info,
                UiActions &actions)
 {
   Rectangle panel = PanelBounds ();
-  if (GuiWindowBox (panel, "#141#CONTROL PANEL"))
+  if (TranslucentWindowBox (panel, "#141#CONTROL PANEL"))
     {
       state.menuOpen = false;
     }
@@ -426,14 +461,19 @@ Ui::DrawPanel (UiState &state, Settings &settings, const UiInfo &info,
     }
   l.y += 38.0f;
 
-  // Save button at the bottom of every tab, above the message line. Drawn
-  // before the tab, so an open dropdown list covers it; locked while a
-  // list is open, so a click on the list does not reach it.
+  // Save and reset buttons at the bottom of every tab, above the message
+  // line. Drawn before the tab, so an open dropdown list covers them;
+  // locked while a list is open, so a click on the list does not reach them.
   if (presetEdit || sizeEdit)
     GuiLock ();
-  const Rectangle save{ l.x, panel.y + panel.height - 64.0f, l.w, 30.0f };
-  if (GuiButton (save, "#6#SAVE SETTINGS TO CONFIG.INI"))
+  const float buttonY = panel.y + panel.height - 64.0f;
+  const float saveWidth = (l.w - 8.0f) * 0.55f;
+  if (GuiButton ({ l.x, buttonY, saveWidth, 30.0f }, "#6#SAVE TO CONFIG.INI"))
     actions.saveSettings = true;
+  if (GuiButton ({ l.x + saveWidth + 8.0f, buttonY, l.w - saveWidth - 8.0f,
+                   30.0f },
+                 "#211#RESET DEFAULTS"))
+    ResetTab (state, settings, info, actions);
   GuiUnlock ();
 
   switch (state.tab)
@@ -556,6 +596,97 @@ Ui::RuleChanged (UiState &state, UiActions &actions)
     }
   state.presetIndex = preset;
   actions.ruleChanged = true;
+}
+
+void
+Ui::ResetTab (UiState &state, Settings &settings, const UiInfo &info,
+              UiActions &actions)
+{
+  const Settings d{}; // the default values
+  const CameraController &camera = *info.camera;
+  presetEdit = ruleTextEdit = statesEdit = sizeEdit = false;
+  switch (state.tab)
+    {
+    case 0: // SIM (the 3D / 2D choice stays)
+      state.speedStep = ClosestSpeedStep (d.simSpeed);
+      state.fillCore = state.planar ? d.randomCore2D : d.randomCore;
+      state.fillDensity = state.planar ? d.randomDensity2D : d.randomDensity;
+      // Only the slider: a new grid size restarts the world, APPLY does it
+      state.gridSize = d.gridSize;
+      break;
+    case 1: // RULE: the default rule of the mode, as if picked from the list
+      {
+        Rule rule;
+        Rule::Parse (state.planar ? d.rule2D : d.rule, rule);
+        rule.Limit (state.planar);
+        const int preset = FindPreset (rule, state.planar);
+        if (preset >= 0)
+          {
+            state.presetIndex = preset;
+            actions.presetChosen = true;
+          }
+        else
+          {
+            state.rule = rule;
+            RuleChanged (state, actions);
+          }
+        ruleTextError = false;
+        settings.wrapEdges = d.wrapEdges;
+      }
+      break;
+    case 2: // VIEW
+      actions.cameraMode = d.cameraMode;
+      if (camera.AutoRotate () != d.autoRotate)
+        actions.autoRotate = true;
+      if (camera.Orthographic () != d.orthographic)
+        actions.toggleOrthographic = true;
+      settings.mouseSensitivity = d.mouseSensitivity;
+      settings.invertMouseY = d.invertMouseY;
+      state.filter = static_cast<CellFilter> (d.cellFilter);
+      actions.filterChanged = true;
+      state.xray = d.xray;
+      settings.xrayStrength = d.xrayStrength;
+      state.section.mode = static_cast<SectionMode> (d.sectionMode);
+      state.section.axis = d.sectionAxis;
+      state.section.position = info.world->Size () / 2;
+      state.section.thickness = d.sectionThickness;
+      actions.sectionChanged = true;
+      settings.cellGap = d.cellGap;
+      actions.gapChanged = true;
+      break;
+    default: // GFX
+      settings.bloomStrength = d.bloomStrength;
+      settings.exposure = d.exposure;
+      settings.cellLightStrength = d.cellLightStrength;
+      actions.cellLightChanged = true;
+      settings.labLightStrength = d.labLightStrength;
+      actions.labLightChanged = true;
+      settings.fogDensity = d.fogDensity;
+      settings.renderScale = d.renderScale;
+      settings.reflections = d.reflections;
+      settings.fxaa = d.fxaa;
+      settings.transitions = d.transitions;
+      actions.transitionsChanged = true;
+      if (state.fullscreen != d.fullscreen)
+        actions.fullscreenChanged = true;
+      if (settings.width != d.width || settings.height != d.height)
+        {
+          settings.width = d.width;
+          settings.height = d.height;
+          actions.windowSizeChanged = true;
+        }
+      settings.fov = d.fov;
+      settings.fps = d.fps;
+      actions.fpsChanged = true;
+      settings.vsync = d.vsync;
+      actions.vsyncChanged = true;
+      if (state.music != d.music)
+        actions.musicChanged = true;
+      settings.playIntro = d.playIntro;
+      break;
+    }
+  state.message = "TAB RESET TO DEFAULTS";
+  state.messageTime = 3.0f;
 }
 
 void
