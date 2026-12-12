@@ -128,7 +128,7 @@ private:
   void DrawViewTab (Layout &l, UiState &state, Settings &settings,
                     const UiInfo &info, UiActions &actions);
   void DrawGfxTab (Layout &l, UiState &state, Settings &settings,
-                   UiActions &actions);
+                   const UiInfo &info, UiActions &actions);
 
   // Label + slider + value text in one row; true when the value changed
   bool SliderRow (Layout &l, const char *label, float *value, float min,

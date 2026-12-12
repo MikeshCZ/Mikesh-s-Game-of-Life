@@ -448,7 +448,7 @@ Ui::DrawPanel (UiState &state, Settings &settings, const UiInfo &info,
       DrawViewTab (l, state, settings, info, actions);
       break;
     default:
-      DrawGfxTab (l, state, settings, actions);
+      DrawGfxTab (l, state, settings, info, actions);
       break;
     }
 
@@ -535,18 +535,6 @@ Ui::DrawSimTab (Layout &l, UiState &state, const UiInfo &info,
   statRow ("GENERATION TIME", ms);
   statRow ("VISIBLE FACES", FormatCount (info.faceCount));
   statRow ("FRAMES PER SECOND", std::to_string (GetFPS ()));
-  // Graphics card, shortened with "..." when it does not fit
-  std::string gpu = info.gpuName;
-  for (char &c : gpu)
-    c = static_cast<char> (std::toupper (static_cast<unsigned char> (c)));
-  const float gpuWidth = l.w - TextWidth ("GPU") - 16.0f;
-  if (TextWidth (gpu) > gpuWidth)
-    {
-      while (!gpu.empty () && TextWidth (gpu + "...") > gpuWidth)
-        gpu.pop_back ();
-      gpu += "...";
-    }
-  statRow ("GPU", gpu);
 }
 
 void
@@ -826,7 +814,7 @@ Ui::DrawViewTab (Layout &l, UiState &state, Settings &settings,
 
 void
 Ui::DrawGfxTab (Layout &l, UiState &state, Settings &settings,
-                UiActions &actions)
+                const UiInfo &info, UiActions &actions)
 {
   // The open window size list rolls up over the controls above it
   if (sizeEdit)
@@ -913,6 +901,23 @@ Ui::DrawGfxTab (Layout &l, UiState &state, Settings &settings,
     actions.musicChanged = true;
   GuiCheckBox ({ r.x + 2.0f * third, r.y + 3, 16, 16 }, "PLAY INTRO",
                &settings.playIntro);
+
+  // Graphics card that draws the game, shortened with "..." when it does
+  // not fit
+  std::string gpu = info.gpuName;
+  for (char &c : gpu)
+    c = static_cast<char> (std::toupper (static_cast<unsigned char> (c)));
+  r = l.Row (18.0f, 4.0f);
+  const float gpuWidth = r.width - TextWidth ("GPU") - 16.0f;
+  if (TextWidth (gpu) > gpuWidth)
+    {
+      while (!gpu.empty () && TextWidth (gpu + "...") > gpuWidth)
+        gpu.pop_back ();
+      gpu += "...";
+    }
+  Text ("GPU", r.x, r.y + 2, StyleColor (TEXT_COLOR_NORMAL));
+  Text (gpu, r.x + r.width - TextWidth (gpu), r.y + 2,
+        StyleColor (TEXT_COLOR_FOCUSED));
 
   // Window sizes that fit on the monitor plus the current one (it may come
   // from config.ini or from resizing the window by hand). Drawn last, so
