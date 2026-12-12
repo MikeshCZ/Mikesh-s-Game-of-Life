@@ -2,6 +2,7 @@
 #include "cell_lights.hpp"
 #include "cell_painter.hpp"
 #include "cell_renderer.hpp"
+#include "gpu_info.hpp"
 #include "intro.hpp"
 #include "lab.hpp"
 #include "post_process.hpp"
@@ -20,6 +21,16 @@
 #include <raymath.h>
 #include <rlgl.h>
 #include <string>
+
+#ifdef _WIN32
+// Notebooks with two graphics cards: ask the NVIDIA and AMD drivers for the
+// fast one. Without this, Windows runs the game on the integrated graphics.
+extern "C"
+{
+  __declspec (dllexport) unsigned long NvOptimusEnablement = 1;
+  __declspec (dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
+#endif
 
 namespace
 {
@@ -330,6 +341,8 @@ main (int argc, char **argv)
   SetConfigFlags (flags);
 
   InitWindow (settings.width, settings.height, GameName);
+  const std::string gpuName = GpuName ();
+  TraceLog (LOG_INFO, "GPU: %s", gpuName.c_str ());
   if (settings.fullscreen)
     {
       ToggleBorderlessWindowed ();
@@ -995,6 +1008,7 @@ main (int argc, char **argv)
       info.world = world.get ();
       info.camera = &camera;
       info.faceCount = cells.FaceCount ();
+      info.gpuName = gpuName.c_str ();
       ui.Draw (state, settings, info, actions);
 
       bool quitAfterFrame = false;

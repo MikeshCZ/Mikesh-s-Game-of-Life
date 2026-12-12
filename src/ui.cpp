@@ -535,6 +535,18 @@ Ui::DrawSimTab (Layout &l, UiState &state, const UiInfo &info,
   statRow ("GENERATION TIME", ms);
   statRow ("VISIBLE FACES", FormatCount (info.faceCount));
   statRow ("FRAMES PER SECOND", std::to_string (GetFPS ()));
+  // Graphics card, shortened with "..." when it does not fit
+  std::string gpu = info.gpuName;
+  for (char &c : gpu)
+    c = static_cast<char> (std::toupper (static_cast<unsigned char> (c)));
+  const float gpuWidth = l.w - TextWidth ("GPU") - 16.0f;
+  if (TextWidth (gpu) > gpuWidth)
+    {
+      while (!gpu.empty () && TextWidth (gpu + "...") > gpuWidth)
+        gpu.pop_back ();
+      gpu += "...";
+    }
+  statRow ("GPU", gpu);
 }
 
 void

@@ -81,6 +81,7 @@ struct UiInfo
   const World *world = nullptr;
   const CameraController *camera = nullptr;
   size_t faceCount = 0;
+  const char *gpuName = ""; // graphics card that draws the game
 };
 
 // HUD bars, help window and the control panel, drawn with raygui
