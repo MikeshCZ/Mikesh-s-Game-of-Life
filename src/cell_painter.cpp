@@ -79,7 +79,13 @@ CellPainter::Update (const Camera3D &camera, World &world, Vector3 gridOrigin,
           // Empty space: section plane or the middle plane facing us
           const Section &section = world.GetSection ();
           int planeLayer = n / 2;
-          if (section.mode != SectionMode::Off)
+          if (world.IsPlanar ())
+            {
+              // The 2D game: its only layer
+              targetAxis = 2;
+              planeLayer = 0;
+            }
+          else if (section.mode != SectionMode::Off)
             {
               targetAxis = section.axis;
               planeLayer = std::clamp (section.position, 0, n - 1);

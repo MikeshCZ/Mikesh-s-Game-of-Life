@@ -40,9 +40,11 @@ struct LabFrame
 class Lab
 {
 public:
-  // cubeMin / cubeSize: the cell cube the hall is built around
+  // cubeMin / cubeExtent: the box of the cells the hall is built around
   bool Load (const char *vertexShaderPath, const char *fragmentShaderPath,
-             Vector3 cubeMin, float cubeSize, float lightStrength);
+             Vector3 cubeMin, Vector3 cubeExtent, float lightStrength);
+  // Rebuild the hall around another box of cells (the frame follows it)
+  void SetCube (Vector3 cubeMin, Vector3 cubeExtent, float lightStrength);
   void Unload ();
 
   // Draw between BeginMode3D and EndMode3D. The floor is skipped in the

@@ -19,7 +19,8 @@ enum MaterialId : unsigned char
   MatEmissiveStrong = 5, // light panels, beacons
   MatCeiling = 6,
   MatPedestal = 7,
-  MatScreen = 8
+  MatScreen = 8,
+  MatBackPlate = 9 // behind the cells of the 2D game: matte
 };
 
 Color
@@ -168,7 +169,7 @@ Beam (MeshBuilder &b, Vector3 from, Vector3 to, float half, Color col)
 }
 
 void
-BuildLab (MeshBuilder &b, MeshBuilder &floor, Vector3 cubeMin, float cubeSize,
+BuildLab (MeshBuilder &b, MeshBuilder &floor, Vector3 cubeMin, Vector3 cubeExtent,
           std::vector<LabLight> &lights, float lightStrength)
 {
   const float H = HallHalf;
@@ -257,11 +258,12 @@ BuildLab (MeshBuilder &b, MeshBuilder &floor, Vector3 cubeMin, float cubeSize,
       }
 
   // --- Pedestal with a glowing rim
-  const Vector3 cubeMax{ cubeMin.x + cubeSize, cubeMin.y + cubeSize,
-                         cubeMin.z + cubeSize };
+  // (the pedestal and the rig stay square, the frame follows the cells: a
+  // flat panel in the 2D game)
+  const Vector3 cubeMax = Vector3Add (cubeMin, cubeExtent);
   const float cx = (cubeMin.x + cubeMax.x) * 0.5f;
   const float cz = (cubeMin.z + cubeMax.z) * 0.5f;
-  const float half = cubeSize * 0.5f;
+  const float half = cubeExtent.x * 0.5f;
   const float ped = half + 5.0f;
   const float pedTop = 2.2f;
   b.Box ({ cx - ped - 3.0f, 0.0f, cz - ped - 3.0f },
@@ -304,11 +306,21 @@ BuildLab (MeshBuilder &b, MeshBuilder &floor, Vector3 cubeMin, float cubeSize,
         {
           b.BoxC ({ x, y, z }, { 1.1f, 1.1f, 1.1f }, darkMetal);
           float sx = x > cx ? 1.0f : -1.0f;
-          float sy = y > cubeMin.y + half ? 1.0f : -1.0f;
+          float sy = y > cubeMin.y + cubeExtent.y * 0.5f ? 1.0f : -1.0f;
           float sz = z > cz ? 1.0f : -1.0f;
           b.BoxC ({ x + sx * 1.15f, y + sy * 1.15f, z + sz * 1.15f },
                   { 0.35f, 0.35f, 0.35f }, beacon);
         }
+
+  // --- A flat panel of cells (the 2D game) gets a dark back plate, so the
+  // wall behind doesn't show through the empty cells
+  if (cubeExtent.z < cubeExtent.x * 0.25f)
+    {
+      const float m = 0.3f;
+      b.Box ({ cubeMin.x - m, cubeMin.y - m, cubeMin.z - 0.9f },
+             { cubeMax.x + m, cubeMax.y + m, cubeMin.z - 0.45f },
+             Mat (16, 18, 22, MatBackPlate));
+    }
 
   // --- Overhead rig with downward emitters
   const float rigY = cubeMax.y + 14.0f;
@@ -379,7 +391,7 @@ Lab::HallMax () const
 
 bool
 Lab::Load (const char *vertexShaderPath, const char *fragmentShaderPath,
-           Vector3 cubeMin, float cubeSize, float lightStrength)
+           Vector3 cubeMin, Vector3 cubeExtent, float lightStrength)
 {
   shader = LoadShader (vertexShaderPath, fragmentShaderPath);
   if (!IsShaderValid (shader))
@@ -406,16 +418,7 @@ Lab::Load (const char *vertexShaderPath, const char *fragmentShaderPath,
   shader.locs[SHADER_LOC_MAP_METALNESS]
       = GetShaderLocation (shader, "reflectionTexture");
 
-  MeshBuilder main;
-  MeshBuilder floor;
-  lights.clear ();
-  BuildLab (main, floor, cubeMin, cubeSize, lights, 1.0f);
-  baseLightColors.clear ();
-  for (const LabLight &light : lights)
-    baseLightColors.push_back (light.color);
-  SetLightStrength (lightStrength);
-  mesh = main.Build ();
-  floorMesh = floor.Build ();
+  SetCube (cubeMin, cubeExtent, lightStrength);
 
   material = LoadMaterialDefault ();
   material.shader = shader;
@@ -423,6 +426,25 @@ Lab::Load (const char *vertexShaderPath, const char *fragmentShaderPath,
   boundsMin = { -HallHalf + 1.5f, 0.6f, -HallHalf + 1.5f };
   boundsMax = { HallHalf - 1.5f, CeilingHeight - 3.0f, HallHalf - 1.5f };
   return true;
+}
+
+void
+Lab::SetCube (Vector3 cubeMin, Vector3 cubeExtent, float lightStrength)
+{
+  if (mesh.vaoId)
+    UnloadMesh (mesh);
+  if (floorMesh.vaoId)
+    UnloadMesh (floorMesh);
+  MeshBuilder main;
+  MeshBuilder floor;
+  lights.clear ();
+  BuildLab (main, floor, cubeMin, cubeExtent, lights, 1.0f);
+  baseLightColors.clear ();
+  for (const LabLight &light : lights)
+    baseLightColors.push_back (light.color);
+  SetLightStrength (lightStrength);
+  mesh = main.Build ();
+  floorMesh = floor.Build ();
 }
 
 void

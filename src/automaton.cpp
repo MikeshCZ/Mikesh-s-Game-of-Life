@@ -7,10 +7,10 @@
 #include <mutex>
 #include <random>
 
-Automaton::Automaton (int size)
-    : n (std::clamp (size, MinSize, MaxSize))
+Automaton::Automaton (int size, int layers)
+    : n (std::clamp (size, MinSize, MaxSize)), depth (layers == 1 ? 1 : n)
 {
-  size_t total = static_cast<size_t> (n) * n * n;
+  size_t total = static_cast<size_t> (n) * n * depth;
   cells.assign (total, 0);
   next.assign (total, 0);
   sumX.assign (total, 0);
@@ -20,7 +20,7 @@ Automaton::Automaton (int size)
 bool
 Automaton::IsInside (int x, int y, int z) const
 {
-  return x >= 0 && y >= 0 && z >= 0 && x < n && y < n && z < n;
+  return x >= 0 && y >= 0 && z >= 0 && x < n && y < n && z < depth;
 }
 
 void
@@ -46,10 +46,13 @@ Automaton::FillRandom (float coreFraction, float density, uint32_t seed)
   density = std::clamp (density, 0.0f, 1.0f);
   int core = std::max (1, static_cast<int> (std::lround (n * coreFraction)));
   int start = (n - core) / 2;
+  // A single layer is filled in the plane only
+  int zCore = depth == 1 ? 1 : core;
+  int zStart = depth == 1 ? 0 : start;
 
   std::mt19937 rng (seed);
   std::uniform_real_distribution<float> dist (0.0f, 1.0f);
-  for (int z = start; z < start + core; z++)
+  for (int z = zStart; z < zStart + zCore; z++)
     for (int y = start; y < start + core; y++)
       for (int x = start; x < start + core; x++)
         {
@@ -64,6 +67,8 @@ void
 Automaton::Step (const Rule &rule, bool wrapEdges, ThreadPool &pool)
 {
   const int size = n;
+  const int layers = depth; // 1 = a single plane (2D)
+  const int rows = size * layers;
   const size_t rowStride = static_cast<size_t> (n);
   const size_t sliceStride = rowStride * n;
 
@@ -105,7 +110,7 @@ Automaton::Step (const Rule &rule, bool wrapEdges, ThreadPool &pool)
       // Separable 3x3x3 box sum of the alive flags: x, then y, then z.
 
       // Pass 1: sums along x
-      pool.ParallelFor (size * size, [&] (int begin, int end) {
+      pool.ParallelFor (rows, [&] (int begin, int end) {
         for (int r = begin; r < end; r++)
           {
             const size_t base = static_cast<size_t> (r) * rowStride;
@@ -130,7 +135,7 @@ Automaton::Step (const Rule &rule, bool wrapEdges, ThreadPool &pool)
       });
 
       // Pass 2: sums along y
-      pool.ParallelFor (size * size, [&] (int begin, int end) {
+      pool.ParallelFor (rows, [&] (int begin, int end) {
         for (int r = begin; r < end; r++)
           {
             const int z = r / size;
@@ -158,8 +163,9 @@ Automaton::Step (const Rule &rule, bool wrapEdges, ThreadPool &pool)
           }
       });
 
-      // Pass 3: sums along z, subtract the cell itself and apply the rule
-      pool.ParallelFor (size * size, [&] (int begin, int end) {
+      // Pass 3: sums along z (none in a single plane), subtract the cell
+      // itself and apply the rule
+      pool.ParallelFor (rows, [&] (int begin, int end) {
         std::vector<uint8_t> counts (size);
         size_t alive = 0;
         size_t dying = 0;
@@ -170,18 +176,18 @@ Automaton::Step (const Rule &rule, bool wrapEdges, ThreadPool &pool)
             const size_t base = z * sliceStride + y * rowStride;
             int zDown = z - 1;
             int zUp = z + 1;
-            if (wrapEdges)
+            if (wrapEdges && layers > 1)
               {
-                zDown = (zDown + size) % size;
-                zUp = zUp % size;
+                zDown = (zDown + layers) % layers;
+                zUp = zUp % layers;
               }
             const uint8_t *mid = &sumXY[base];
             const uint8_t *down
                 = (zDown >= 0) ? &sumXY[zDown * sliceStride + y * rowStride]
                                : nullptr;
             const uint8_t *up
-                = (zUp < size) ? &sumXY[zUp * sliceStride + y * rowStride]
-                               : nullptr;
+                = (zUp < layers) ? &sumXY[zUp * sliceStride + y * rowStride]
+                                 : nullptr;
             const uint8_t *c = &cells[base];
             for (int x = 0; x < size; x++)
               {
@@ -196,20 +202,22 @@ Automaton::Step (const Rule &rule, bool wrapEdges, ThreadPool &pool)
     }
   else
     {
-      // Von Neumann: the 6 face neighbours
-      pool.ParallelFor (size * size, [&] (int begin, int end) {
+      // Von Neumann: the 6 face neighbours (4 in a single plane)
+      pool.ParallelFor (rows, [&] (int begin, int end) {
         std::vector<uint8_t> counts (size);
         size_t alive = 0;
         size_t dying = 0;
         auto aliveAt = [&] (int x, int y, int z) -> uint8_t {
+          if (layers == 1 && z != 0)
+            return 0;
           if (wrapEdges)
             {
               x = (x + size) % size;
               y = (y + size) % size;
-              z = (z + size) % size;
+              z = (z + layers) % layers;
             }
           else if (x < 0 || y < 0 || z < 0 || x >= size || y >= size
-                   || z >= size)
+                   || z >= layers)
             {
               return 0;
             }
@@ -244,7 +252,7 @@ Automaton::RecountStats (ThreadPool &pool)
   std::atomic<size_t> aliveTotal{ 0 };
   std::atomic<size_t> dyingTotal{ 0 };
   const size_t sliceStride = static_cast<size_t> (n) * n;
-  pool.ParallelFor (n, [&] (int begin, int end) {
+  pool.ParallelFor (depth, [&] (int begin, int end) {
     size_t alive = 0;
     size_t dying = 0;
     for (size_t i = begin * sliceStride; i < end * sliceStride; i++)
@@ -272,7 +280,7 @@ enum : uint8_t
 // Turn the AirEnclosed cells connected to the border of the grid into
 // AirOutside (6-connected scanline flood fill along x)
 void
-FloodOutside (std::vector<uint8_t> &region, int n)
+FloodOutside (std::vector<uint8_t> &region, int n, int depth)
 {
   std::vector<uint32_t> stack;
   auto pushRuns = [&] (size_t row, int from, int to) {
@@ -287,11 +295,11 @@ FloodOutside (std::vector<uint8_t> &region, int n)
   };
 
   // Seeds: the empty cells on the six sides of the grid
-  for (int z = 0; z < n; z++)
+  for (int z = 0; z < depth; z++)
     for (int y = 0; y < n; y++)
       {
         size_t row = (static_cast<size_t> (z) * n + y) * n;
-        if (z == 0 || z == n - 1 || y == 0 || y == n - 1)
+        if (z == 0 || z == depth - 1 || y == 0 || y == n - 1)
           {
             pushRuns (row, 0, n - 1);
           }
@@ -324,7 +332,7 @@ FloodOutside (std::vector<uint8_t> &region, int n)
           = { { y - 1, z }, { y + 1, z }, { y, z - 1 }, { y, z + 1 } };
       for (const auto &nb : neighbours)
         {
-          if (nb[0] < 0 || nb[0] >= n || nb[1] < 0 || nb[1] >= n)
+          if (nb[0] < 0 || nb[0] >= n || nb[1] < 0 || nb[1] >= depth)
             continue;
           pushRuns ((static_cast<size_t> (nb[1]) * n + nb[0]) * n, left,
                     right);
@@ -336,13 +344,13 @@ FloodOutside (std::vector<uint8_t> &region, int n)
 // counts as set
 void
 Dilate (const std::vector<uint8_t> &src, std::vector<uint8_t> &dst, int n,
-        ThreadPool &pool)
+        int depth, ThreadPool &pool)
 {
   const size_t nn = static_cast<size_t> (n) * n;
   std::vector<uint8_t> tmp (src.size ());
   dst.resize (src.size ());
   // Separable 3x3x3 maximum: along x, then y, then z
-  pool.ParallelFor (n, [&] (int begin, int end) {
+  pool.ParallelFor (depth, [&] (int begin, int end) {
     for (int z = begin; z < end; z++)
       for (int y = 0; y < n; y++)
         {
@@ -355,7 +363,7 @@ Dilate (const std::vector<uint8_t> &src, std::vector<uint8_t> &dst, int n,
             }
         }
   });
-  pool.ParallelFor (n, [&] (int begin, int end) {
+  pool.ParallelFor (depth, [&] (int begin, int end) {
     for (int z = begin; z < end; z++)
       for (int y = 0; y < n; y++)
         {
@@ -368,10 +376,10 @@ Dilate (const std::vector<uint8_t> &src, std::vector<uint8_t> &dst, int n,
             }
         }
   });
-  pool.ParallelFor (n, [&] (int begin, int end) {
+  pool.ParallelFor (depth, [&] (int begin, int end) {
     for (int z = begin; z < end; z++)
       for (size_t i = z * nn; i < (z + 1) * nn; i++)
-        tmp[i] = z == 0 || z == n - 1 || dst[i - nn] || dst[i]
+        tmp[i] = z == 0 || z == depth - 1 || dst[i - nn] || dst[i]
                  || dst[i + nn];
   });
   dst.swap (tmp);
@@ -382,26 +390,29 @@ Dilate (const std::vector<uint8_t> &src, std::vector<uint8_t> &dst, int n,
 // layer below it, 0 = deeper
 void
 MarkSurfaceLayers (const std::vector<uint8_t> &region,
-                   std::vector<uint8_t> &layer, int n, ThreadPool &pool)
+                   std::vector<uint8_t> &layer, int n, int depth,
+                   ThreadPool &pool)
 {
   std::vector<uint8_t> outside (region.size ());
   for (size_t i = 0; i < region.size (); i++)
     outside[i] = region[i] == AirOutside;
   std::vector<uint8_t> first;
   std::vector<uint8_t> second;
-  Dilate (outside, first, n, pool);
-  Dilate (first, second, n, pool);
+  Dilate (outside, first, n, depth, pool);
+  Dilate (first, second, n, depth, pool);
   layer.resize (region.size ());
   for (size_t i = 0; i < region.size (); i++)
     layer[i] = first[i] ? 1 : (second[i] ? 2 : 0);
 }
 
 // Face extraction on any grid of cell states (the full grid or a coarse
-// level of detail). previousEmpty: everything grows from nothing.
+// level of detail), size x size x depth cells. previousEmpty: everything
+// grows from nothing.
 void
 ExtractGridFaces (const uint8_t *current, const uint8_t *previous,
-                  bool previousEmpty, int size, const FaceQuery &query,
-                  ThreadPool &pool, FaceList &out, Emission *emission)
+                  bool previousEmpty, int size, int depth,
+                  const FaceQuery &query, ThreadPool &pool, FaceList &out,
+                  Emission *emission)
 {
   auto index = [size] (int x, int y, int z) -> size_t {
     return (static_cast<size_t> (z) * size + y) * size + x;
@@ -431,17 +442,18 @@ ExtractGridFaces (const uint8_t *current, const uint8_t *previous,
   // Section: range of kept coordinates along the section axis
   const Section &section = query.section;
   const int axis = std::clamp (section.axis, 0, 2);
+  const int axisSize = axis == 2 ? depth : size;
   int keepFrom = 0;
-  int keepTo = size - 1;
+  int keepTo = axisSize - 1;
   if (section.mode == SectionMode::Cut)
     {
-      keepTo = std::clamp (section.position, 0, size - 1);
+      keepTo = std::clamp (section.position, 0, axisSize - 1);
     }
   else if (section.mode == SectionMode::Slice)
     {
-      keepFrom = std::clamp (section.position, 0, size - 1);
-      keepTo = std::min (size - 1, keepFrom + std::max (1, section.thickness)
-                                       - 1);
+      keepFrom = std::clamp (section.position, 0, axisSize - 1);
+      keepTo = std::min (axisSize - 1,
+                         keepFrom + std::max (1, section.thickness) - 1);
     }
   auto inSection = [axis, keepFrom, keepTo] (int x, int y, int z) -> bool {
     int c = axis == 0 ? x : (axis == 1 ? y : z);
@@ -466,7 +478,7 @@ ExtractGridFaces (const uint8_t *current, const uint8_t *previous,
 
   // Is there a visible cell (current generation)?
   auto occupied = [&] (int x, int y, int z) -> int {
-    if (x < 0 || y < 0 || z < 0 || x >= size || y >= size || z >= size
+    if (x < 0 || y < 0 || z < 0 || x >= size || y >= size || z >= depth
         || !inSection (x, y, z))
       return 0;
     return stateVisible (current[index (x, y, z)]) ? 1 : 0;
@@ -504,8 +516,8 @@ ExtractGridFaces (const uint8_t *current, const uint8_t *previous,
   std::vector<uint8_t> layer; // see MarkSurfaceLayers
   if (cull)
     {
-      region.resize (static_cast<size_t> (size) * size * size);
-      pool.ParallelFor (size, [&] (int begin, int end) {
+      region.resize (static_cast<size_t> (size) * size * depth);
+      pool.ParallelFor (depth, [&] (int begin, int end) {
         for (int z = begin; z < end; z++)
           for (int y = 0; y < size; y++)
             for (int x = 0; x < size; x++)
@@ -517,9 +529,9 @@ ExtractGridFaces (const uint8_t *current, const uint8_t *previous,
                                 : AirEnclosed;
               }
       });
-      FloodOutside (region, size);
+      FloodOutside (region, size, depth);
       if (allFaces)
-        MarkSurfaceLayers (region, layer, size, pool);
+        MarkSurfaceLayers (region, layer, size, depth, pool);
     }
 
   // Emission grid
@@ -534,10 +546,10 @@ ExtractGridFaces (const uint8_t *current, const uint8_t *previous,
 
   // One output list per z slice keeps the result deterministic, plus the
   // number of faces of each direction in the slice
-  std::vector<std::vector<FaceInstance> > slices (size);
-  std::vector<std::array<size_t, 6> > sliceCounts (size);
+  std::vector<std::vector<FaceInstance> > slices (depth);
+  std::vector<std::array<size_t, 6> > sliceCounts (depth);
 
-  pool.ParallelFor (size, [&] (int begin, int end) {
+  pool.ParallelFor (depth, [&] (int begin, int end) {
     std::vector<EmissionBlock> localEmission;
     if (emission)
       localEmission.assign (blockCount, EmissionBlock{});
@@ -570,7 +582,7 @@ ExtractGridFaces (const uint8_t *current, const uint8_t *previous,
                   int nz = z + dirs[d][2];
                   bool v = false;
                   if (nx >= 0 && ny >= 0 && nz >= 0 && nx < size
-                      && ny < size && nz < size)
+                      && ny < size && nz < depth)
                     {
                       size_t ni = index (nx, ny, nz);
                       // The culling already classified the cells
@@ -593,7 +605,7 @@ ExtractGridFaces (const uint8_t *current, const uint8_t *previous,
                 {
                   int bx = x * blocks / size;
                   int by = y * blocks / size;
-                  int bz = z * blocks / size;
+                  int bz = z * blocks / depth;
                   block = &localEmission[(static_cast<size_t> (bz) * blocks
                                           + by) * blocks + bx];
                 }
@@ -630,7 +642,7 @@ ExtractGridFaces (const uint8_t *current, const uint8_t *previous,
                       const int nz = z + dirs[d][2];
                       const bool outsideGrid = nx < 0 || ny < 0 || nz < 0
                                                || nx >= size || ny >= size
-                                               || nz >= size;
+                                               || nz >= depth;
                       const size_t ni
                           = outsideGrid ? 0 : index (nx, ny, nz);
                       if (!stable)
@@ -705,12 +717,12 @@ ExtractGridFaces (const uint8_t *current, const uint8_t *previous,
   out.offsets[0] = 0;
   for (int d = 0; d < 6; d++)
     out.offsets[d + 1] = out.offsets[d] + totals[d];
-  std::vector<std::array<size_t, 6> > sliceStart (size);
+  std::vector<std::array<size_t, 6> > sliceStart (depth);
   {
     std::array<size_t, 6> running{};
     for (int d = 0; d < 6; d++)
       running[d] = out.offsets[d];
-    for (int z = 0; z < size; z++)
+    for (int z = 0; z < depth; z++)
       {
         sliceStart[z] = running;
         for (int d = 0; d < 6; d++)
@@ -718,7 +730,7 @@ ExtractGridFaces (const uint8_t *current, const uint8_t *previous,
       }
   }
   out.faces.resize (out.offsets[6]);
-  pool.ParallelFor (size, [&] (int begin, int end) {
+  pool.ParallelFor (depth, [&] (int begin, int end) {
     for (int z = begin; z < end; z++)
       {
         std::array<size_t, 6> position = sliceStart[z];
@@ -736,8 +748,8 @@ Automaton::ExtractFaces (FaceList &out, const FaceQuery &query,
   const uint8_t *previous
       = query.previous == PreviousState::LastStep ? next.data () : cells.data ();
   ExtractGridFaces (cells.data (), previous,
-                    query.previous == PreviousState::Empty, n, query, pool,
-                    out, emission);
+                    query.previous == PreviousState::Empty, n, depth, query,
+                    pool, out, emission);
 }
 
 void
@@ -746,31 +758,35 @@ Automaton::ExtractLodFaces (FaceList &out, int factor, const FaceQuery &query,
 {
   factor = std::max (1, factor);
   const int lodSize = (n + factor - 1) / factor;
-  std::vector<uint8_t> lod (static_cast<size_t> (lodSize) * lodSize * lodSize, 0);
+  const int lodDepth = (depth + factor - 1) / factor;
+  std::vector<uint8_t> lod (static_cast<size_t> (lodSize) * lodSize * lodDepth, 0);
 
   // Same visibility rules as the full grid
   const Section &section = query.section;
   const int axis = std::clamp (section.axis, 0, 2);
+  const int axisSize = axis == 2 ? depth : n;
   int keepFrom = 0;
-  int keepTo = n - 1;
+  int keepTo = axisSize - 1;
   if (section.mode == SectionMode::Cut)
-    keepTo = std::clamp (section.position, 0, n - 1);
+    keepTo = std::clamp (section.position, 0, axisSize - 1);
   else if (section.mode == SectionMode::Slice)
     {
-      keepFrom = std::clamp (section.position, 0, n - 1);
-      keepTo = std::min (n - 1, keepFrom + std::max (1, section.thickness) - 1);
+      keepFrom = std::clamp (section.position, 0, axisSize - 1);
+      keepTo = std::min (axisSize - 1,
+                         keepFrom + std::max (1, section.thickness) - 1);
     }
   const CellFilter filter = query.filter;
 
   // A block takes the most prominent visible state inside it: alive first,
   // otherwise the freshest dying state
-  pool.ParallelFor (lodSize, [&] (int begin, int end) {
+  pool.ParallelFor (lodDepth, [&] (int begin, int end) {
     for (int bz = begin; bz < end; bz++)
       for (int by = 0; by < lodSize; by++)
         for (int bx = 0; bx < lodSize; bx++)
           {
             uint8_t best = 0;
-            for (int z = bz * factor; z < std::min (n, (bz + 1) * factor); z++)
+            for (int z = bz * factor; z < std::min (depth, (bz + 1) * factor);
+                 z++)
               for (int y = by * factor; y < std::min (n, (by + 1) * factor); y++)
                 for (int x = bx * factor; x < std::min (n, (bx + 1) * factor);
                      x++)
@@ -796,6 +812,6 @@ Automaton::ExtractLodFaces (FaceList &out, int factor, const FaceQuery &query,
   lodQuery.allFaces = false;
   lodQuery.cullHidden = query.cullHidden;
   lodQuery.previous = PreviousState::Same;
-  ExtractGridFaces (lod.data (), lod.data (), false, lodSize, lodQuery, pool,
-                    out, nullptr);
+  ExtractGridFaces (lod.data (), lod.data (), false, lodSize, lodDepth,
+                    lodQuery, pool, out, nullptr);
 }

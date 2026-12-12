@@ -27,12 +27,14 @@ struct UiState
   bool hudHidden = false; // everything hidden (F2), for clean pictures
   int tab = 0;
   bool helpOpen = false;
+  bool planar = false; // the 2D game (a single layer, front view)
   bool xray = false;
   Section section;
   CellFilter filter = CellFilter::All;
   int speedStep = 6;
   int presetIndex = 0; // -1 = custom rule
-  Rule rule;
+  Rule rule;      // of the current mode (3D or 2D)
+  Rule otherRule; // of the other mode, swapped in when switching
   float fillCore = 0.3f;    // random fill: core size relative to the grid
   float fillDensity = 0.3f; // random fill: probability of an alive cell
   int gridSize = 128;       // requested grid size (applied with a button)
@@ -58,6 +60,7 @@ struct UiActions
   int cameraMode = -1;        // requested ViewMode (index), -1 = keep
   bool autoRotate = false;    // toggle auto rotation
   bool resetCamera = false;
+  int setPlanar = -1;         // switch to 0 = the 3D cube, 1 = the 2D game
   bool toggleOrthographic = false;
   bool labLightChanged = false;
   bool cellLightChanged = false;
@@ -146,5 +149,6 @@ private:
   bool sizeEdit = false; // window size list open
   char ruleText[160]{};
   bool ruleTextError = false;
-  std::string presetItems;
+  std::string presetItems;   // dropdown list of the 3D presets
+  std::string presetItems2D; // ... and of the 2D ones
 };

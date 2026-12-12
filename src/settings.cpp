@@ -68,6 +68,12 @@ Settings::Validate ()
                 << ", using the default" << std::endl;
       rule = Settings{}.rule;
     }
+  if (!Rule::Parse (rule2D, parsed))
+    {
+      std::cerr << "Invalid rule2D '" << rule2D << "' in " << ConfigFile
+                << ", using the default" << std::endl;
+      rule2D = Settings{}.rule2D;
+    }
 }
 
 void
@@ -93,7 +99,9 @@ Settings::SaveSettings (const std::string &filename) const
   file << "playIntro: " << b (playIntro) << "\n";
   file << "\n# Simulation\n";
   file << "gridSize: " << gridSize << "\n";
+  file << "mode2D: " << b (mode2D) << "\n";
   file << "rule: " << rule << "\n";
+  file << "rule2D: " << rule2D << "\n";
   file << "wrapEdges: " << b (wrapEdges) << "\n";
   file << "simSpeed: " << simSpeed << "\n";
   file << "randomCore: " << randomCore << "\n";
@@ -160,6 +168,10 @@ Settings::LoadSettings (const std::string &filename)
             gridSize = std::stoi (value);
           else if (key == "rule")
             rule = value;
+          else if (key == "rule2D")
+            rule2D = value;
+          else if (key == "mode2D")
+            mode2D = ToBool (value);
           else if (key == "wrapEdges")
             wrapEdges = ToBool (value);
           else if (key == "simSpeed")

@@ -10,8 +10,8 @@ namespace
 constexpr float SpawnDuration = 0.6f;
 }
 
-World::World (int size, const Rule &rule, ThreadPool &pool)
-    : pool (pool), automaton (size), rule (rule)
+World::World (int size, int layers, const Rule &rule, ThreadPool &pool)
+    : pool (pool), automaton (size, layers), rule (rule)
 {
   // Reflections are blurry and half resolution: about 64^3 is plenty
   lodFactor = automaton.Size () >= 128 ? automaton.Size () / 64 : 1;
@@ -247,8 +247,36 @@ World::ApplyEdits (const std::vector<CellEdit> &edits)
 bool
 World::IsInside (int x, int y, int z) const
 {
+  return automaton.IsInside (x, y, z);
+}
+
+std::vector<uint8_t>
+World::Layer (int z) const
+{
+  const size_t n = static_cast<size_t> (automaton.Size ());
+  std::vector<uint8_t> layer (n * n, 0);
+  if (z < 0 || z >= automaton.Depth () || shown.empty ())
+    return layer;
+  std::copy (shown.begin () + z * n * n, shown.begin () + (z + 1) * n * n,
+             layer.begin ());
+  return layer;
+}
+
+void
+World::SetLayer (int z, const std::vector<uint8_t> &states, int stateCount)
+{
   const int n = automaton.Size ();
-  return x >= 0 && y >= 0 && z >= 0 && x < n && y < n && z < n;
+  if (z < 0 || z >= automaton.Depth ()
+      || states.size () != static_cast<size_t> (n) * n)
+    return;
+  Finish ();
+  for (int y = 0; y < n; y++)
+    for (int x = 0; x < n; x++)
+      {
+        uint8_t s = states[static_cast<size_t> (y) * n + x];
+        automaton.Set (x, y, z, s < stateCount ? s : 0);
+      }
+  Rebuild (PreviousState::Same);
 }
 
 uint8_t
@@ -293,6 +321,7 @@ World::Raycast (Vector3 origin, Vector3 direction, float maxDistance,
                 CellHit &hit) const
 {
   const float n = static_cast<float> (automaton.Size ());
+  const float extent[3] = { n, n, static_cast<float> (automaton.Depth ()) };
   const float o[3] = { origin.x, origin.y, origin.z };
   float d[3] = { direction.x, direction.y, direction.z };
   float len = std::sqrt (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
@@ -308,12 +337,12 @@ World::Raycast (Vector3 origin, Vector3 direction, float maxDistance,
     {
       if (std::fabs (d[a]) < 1e-8f)
         {
-          if (o[a] < 0.0f || o[a] > n)
+          if (o[a] < 0.0f || o[a] > extent[a])
             return false;
           continue;
         }
       float t0 = (0.0f - o[a]) / d[a];
-      float t1 = (n - o[a]) / d[a];
+      float t1 = (extent[a] - o[a]) / d[a];
       if (t0 > t1)
         std::swap (t0, t1);
       tEnter = std::max (tEnter, t0);
@@ -332,7 +361,7 @@ World::Raycast (Vector3 origin, Vector3 direction, float maxDistance,
     {
       float p = o[a] + d[a] * t;
       cell[a] = std::clamp (static_cast<int> (std::floor (p)), 0,
-                            automaton.Size () - 1);
+                            static_cast<int> (extent[a]) - 1);
       step[a] = d[a] > 0.0f ? 1 : (d[a] < 0.0f ? -1 : 0);
       if (step[a] != 0)
         {
@@ -356,7 +385,7 @@ World::Raycast (Vector3 origin, Vector3 direction, float maxDistance,
       {
         if (std::fabs (d[a]) < 1e-8f)
           continue;
-        float t0 = ((d[a] > 0.0f ? 0.0f : n) - o[a]) / d[a];
+        float t0 = ((d[a] > 0.0f ? 0.0f : extent[a]) - o[a]) / d[a];
         if (t0 > best)
           {
             best = t0;
@@ -399,7 +428,7 @@ World::Raycast (Vector3 origin, Vector3 direction, float maxDistance,
       tMax[axis] += tDelta[axis];
       normal[0] = normal[1] = normal[2] = 0;
       normal[axis] = -step[axis];
-      if (cell[axis] < 0 || cell[axis] >= automaton.Size ())
+      if (cell[axis] < 0 || cell[axis] >= static_cast<int> (extent[axis]))
         return false;
     }
   return false;
@@ -457,7 +486,7 @@ World::SetViewer (Vector3 p, bool xray)
   // Box of the cells that can be shown (the kept part of a section)
   const float n = static_cast<float> (automaton.Size ());
   float low[3] = { 0.0f, 0.0f, 0.0f };
-  float high[3] = { n, n, n };
+  float high[3] = { n, n, static_cast<float> (automaton.Depth ()) };
   const Section &s = query.section;
   const int axis = std::clamp (s.axis, 0, 2);
   if (s.mode == SectionMode::Cut)

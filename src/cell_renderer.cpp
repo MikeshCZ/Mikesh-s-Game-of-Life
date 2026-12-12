@@ -126,9 +126,10 @@ CellRenderer::BindRange (const InstanceBuffer &buffer, size_t first)
 }
 
 void
-CellRenderer::SetGrid (int size, float worldSize, Vector3 origin)
+CellRenderer::SetGrid (int size, int depth, float worldSize, Vector3 origin)
 {
   gridSize = size;
+  gridDepth = depth;
   cellSize = worldSize / static_cast<float> (size);
   gridOrigin = origin;
 }
@@ -249,7 +250,8 @@ CellRenderer::Draw (Vector3 cameraPosition, const CellRenderParams &params,
   // Faces are grouped by direction. Seen from outside the grid's extent on
   // an axis, only one of the two directions of that axis can face the
   // camera, the other group is skipped entirely (about half of the faces).
-  const float extent = cellSize * gridSize;
+  const float extent[3] = { cellSize * gridSize, cellSize * gridSize,
+                            cellSize * gridDepth };
   const float camera[3] = { cameraPosition.x, cameraPosition.y,
                             cameraPosition.z };
   const float low[3] = { gridOrigin.x, gridOrigin.y, gridOrigin.z };
@@ -264,7 +266,7 @@ CellRenderer::Draw (Vector3 cameraPosition, const CellRenderParams &params,
       const bool positive = (d % 2) == 0;
       bool visible = xray
                      || (positive ? camera[axis] > low[axis]
-                                  : camera[axis] < low[axis] + extent);
+                                  : camera[axis] < low[axis] + extent[axis]);
       if (!visible)
         continue;
       BindRange (buffer, first);

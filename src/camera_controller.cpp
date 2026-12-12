@@ -160,8 +160,9 @@ CameraController::ResetView ()
   pivot = sceneCenter;
   distance = sceneSize * DefaultDistance;
   offsetRight = offsetUp = 0.0f;
-  yaw = -2.2f;
-  pitch = -0.38f;
+  yaw = planar ? -0.5f * PI : -2.2f; // the 2D game: from the front
+  pitch = planar ? 0.0f : -0.38f;
+  autoRotate = autoRotate && !planar;
   velocity = { 0, 0, 0 };
   position = Vector3Subtract (pivot, Vector3Scale (Forward (), distance));
 }
@@ -402,7 +403,7 @@ CameraController::SetOrthographic (bool enabled)
     return;
   // The orthographic view uses the orbit distance for its size: start from
   // the distance actually seen, so the framing stays the same
-  if (enabled && mode == ViewMode::Orbit)
+  if (enabled && mode == ViewMode::Orbit && !planar)
     ScaleOrbit (OrbitScale ());
   orthographic = enabled;
 }
@@ -507,8 +508,20 @@ CameraController::SetPivot (Vector3 point)
 }
 
 void
+CameraController::SetPlanar (bool enabled)
+{
+  planar = enabled;
+  looking = false;
+  panning = false;
+  EnableCursor ();
+  ResetView ();
+}
+
+void
 CameraController::ViewFrom (Vector3 direction)
 {
+  if (planar)
+    return;
   if (mode != ViewMode::Orbit)
     SetMode (ViewMode::Orbit);
   Vector3 d = Vector3Normalize (direction);
@@ -540,6 +553,8 @@ CameraController::FocusCenter ()
 void
 CameraController::Rotate (float deltaYaw, float deltaPitch)
 {
+  if (planar)
+    return;
   if (mode != ViewMode::Orbit)
     SetMode (ViewMode::Orbit);
   animating = false;
@@ -550,7 +565,7 @@ CameraController::Rotate (float deltaYaw, float deltaPitch)
 void
 CameraController::SetMode (ViewMode newMode)
 {
-  if (newMode == mode)
+  if (newMode == mode || planar)
     {
       return;
     }
@@ -659,8 +674,9 @@ CameraController::Update (float dt, bool mouseAllowed, bool keyboardAllowed,
   if (!looking && !panning && mouseAllowed
       && IsMouseButtonPressed (MOUSE_BUTTON_RIGHT))
     {
-      if (mode == ViewMode::Orbit && shift)
+      if (mode == ViewMode::Orbit && (shift || planar))
         {
+          // (the 2D view can't turn: the right button pans as well)
           panning = true;
         }
       else

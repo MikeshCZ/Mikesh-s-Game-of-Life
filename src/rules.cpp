@@ -103,6 +103,22 @@ Preset (const char *name, const char *text, float seedCore,
 }
 }
 
+int
+Rule::MaxCount (bool planar) const
+{
+  if (neighbourhood == Neighbourhood::VonNeumann)
+    return planar ? 4 : 6;
+  return planar ? 8 : 26;
+}
+
+void
+Rule::Limit (bool planar)
+{
+  const uint32_t mask = (1u << (MaxCount (planar) + 1)) - 1u;
+  survive &= mask;
+  born &= mask;
+}
+
 std::string
 Rule::ToString () const
 {
@@ -177,8 +193,28 @@ Rule::Parse (const std::string &text, Rule &out)
 }
 
 const std::vector<Rule> &
-RulePresets ()
+RulePresets (bool planar)
 {
+  // Classic 2D rules (Life-like and "Generations" rules)
+  static const std::vector<Rule> planarPresets = {
+    Preset ("Conway's Life", "2-3/3/2/M", 0.8f, 0.3f),
+    Preset ("HighLife", "2-3/3,6/2/M", 0.8f, 0.3f),
+    Preset ("Day & Night", "3-4,6-8/3,6-8/2/M", 0.8f, 0.5f),
+    Preset ("Seeds", "/2/2/M", 0.1f, 0.3f),
+    Preset ("Life without Death", "0-8/3/2/M", 0.3f, 0.2f),
+    Preset ("Maze", "1-5/3/2/M", 0.15f, 0.35f),
+    Preset ("Coral", "4-8/3/2/M", 0.3f, 0.3f),
+    Preset ("2x2", "1-2,5/3,6/2/M", 0.8f, 0.3f),
+    Preset ("Diamoeba", "5-8/3,5-8/2/M", 0.5f, 0.5f),
+    Preset ("Brian's Brain", "/2/3/M", 0.6f, 0.3f),
+    Preset ("Star Wars", "3-5/2/4/M", 0.6f, 0.3f),
+    Preset ("Frogs", "1-2/3-4/3/M", 0.6f, 0.3f),
+    Preset ("Sticks", "3-6/2/6/M", 0.6f, 0.3f),
+    Preset ("Lava", "1-5/4-8/8/M", 0.6f, 0.4f),
+  };
+  if (planar)
+    return planarPresets;
+
   // Well known 3D rules (mostly collected by Softology / Jason Rampe) with a
   // random fill that suits them (core size, density)
   static const std::vector<Rule> presets = {
@@ -207,9 +243,9 @@ RulePresets ()
 }
 
 int
-FindPreset (const Rule &rule)
+FindPreset (const Rule &rule, bool planar)
 {
-  const auto &presets = RulePresets ();
+  const auto &presets = RulePresets (planar);
   for (size_t i = 0; i < presets.size (); i++)
     {
       const Rule &p = presets[i];

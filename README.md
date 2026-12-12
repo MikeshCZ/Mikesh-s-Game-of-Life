@@ -152,6 +152,7 @@ Press `F1` in the game for this list and `Esc` for the control panel.
 | `Enter` | Random fill, or clear the grid when paused |
 | `Up` / `Down` | Simulation speed |
 | `[` / `]` | Previous / next rule preset |
+| `2` / `3` | The 2D game / the 3D cube |
 | `Left mouse` | Add cells (drag to paint along a plane) |
 | `Shift` + `Left mouse` | Remove cells |
 | `V` | Orbit camera / free flight / cinematic flythrough |
@@ -175,6 +176,8 @@ Press `F1` in the game for this list and `Esc` for the control panel.
 | `F2` | Hide the interface (for screenshots and videos) |
 | `Esc` | Control panel |
 | `F10` | Exit |
+
+**2D game.** `2` (or *2D GAME* in the SIM tab of the control panel) squeezes the cube into a single layer of cells: the classic Game of Life, with its own set of rules (Conway's Life by default, HighLife, Day & Night, Seeds, Brian's Brain, ...) and at most 8 neighbours. The camera looks at it from the front in an orthographic view and only pans (right or middle mouse) and zooms; drawing cells works as in 3D. `3` goes back to the cube. Switching keeps the middle layer: the plane goes into the middle of the cube and the other way round. Each mode remembers its own rule (`rule` and `rule2D` in config.ini, `mode2D` for the mode).
 
 The orthographic view can't be zoomed out so far that it shows anything outside the hall (from high up it looks in through the ceiling).
 
@@ -231,6 +234,7 @@ Mostly for testing and making pictures:
 | `--ortho`, `--view NAME` | Orthographic view / look from front, back, left, right, top, bottom or iso |
 | `--pivot-click X Y`, `--cube-mouse U V` | Middle click at screen point X, Y after one second / pretend the mouse is over the view cube (U, V from 0 to 1) |
 | `--double-click` | Middle double click (back to the middle of the cube) after two seconds |
+| `--2d`, `--toggle-2d S` | Start in the 2D game / switch between 3D and 2D after S seconds |
 | `--seed N`, `--stop-at G` | Same random fill every time / pause at generation G (repeatable pictures) |
 
 ## Credits

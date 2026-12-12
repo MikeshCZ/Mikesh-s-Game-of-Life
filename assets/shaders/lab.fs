@@ -41,6 +41,7 @@ const int MAT_EMISSIVE_STRONG = 5;
 const int MAT_CEILING = 6;
 const int MAT_PEDESTAL = 7;
 const int MAT_SCREEN = 8;
+const int MAT_BACK_PLATE = 9;
 
 const float HALL = 95.0;
 const float CEILING = 72.0;
@@ -212,6 +213,12 @@ void main()
     {
         albedo = base * 0.2;
         emission = base * 10.0;
+    }
+    else if (material == MAT_BACK_PLATE)
+    {
+        // Matte, so the cells light it softly instead of as sparkles
+        roughness = 0.9;
+        f0 = vec3(0.02);
     }
     else if (material == MAT_SCREEN)
     {

@@ -6,8 +6,8 @@
 // Which cells count as neighbours
 enum class Neighbourhood
 {
-  Moore,     // 26 neighbours (faces, edges and corners of the cube)
-  VonNeumann // 6 neighbours (faces only)
+  Moore,     // 26 neighbours (faces, edges and corners of the cube), 8 in 2D
+  VonNeumann // 6 neighbours (faces only), 4 in 2D
 };
 
 // Multi-state ("Generations") rule for a 3D cellular automaton.
@@ -22,6 +22,8 @@ enum class Neighbourhood
 //
 // Text form: "survive/born/states/neighbourhood", e.g. "4/4/5/M" or
 // "9-26/5-7,12-13,15/5/M". Neighbourhood is M (Moore) or N (von Neumann).
+// The same rules work in the 2D game (a single plane), with at most 8
+// neighbours: Conway's Game of Life is "2-3/3/2/M".
 struct Rule
 {
   static constexpr int MaxStates = 32;
@@ -38,6 +40,11 @@ struct Rule
   float seedCore = 0.0f;
   float seedDensity = 0.0f;
 
+  // Most neighbours a cell can have (planar: the 2D game)
+  int MaxCount (bool planar) const;
+  // Drop the neighbour counts that can't happen
+  void Limit (bool planar);
+
   // "4/4/5/M"
   std::string ToString () const;
   // Parse the text form; returns false (and leaves `out` untouched) on error.
@@ -45,8 +52,8 @@ struct Rule
   static bool Parse (const std::string &text, Rule &out);
 };
 
-// Built-in rule presets
-const std::vector<Rule> &RulePresets ();
+// Built-in rule presets for the 3D cube or the 2D plane
+const std::vector<Rule> &RulePresets (bool planar = false);
 
 // Index of the preset with the same rule (ignoring the name), or -1
-int FindPreset (const Rule &rule);
+int FindPreset (const Rule &rule, bool planar = false);

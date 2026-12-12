@@ -55,6 +55,7 @@ const char *HelpLeft[] = {
   "[ENTER]  Random fill / clear",
   "[UP] [DOWN]  Simulation speed",
   "[ [ ] or [ ] ]  Previous / next rule",
+  "[2] [3]  2D game / 3D cube",
   "",
   "DRAWING CELLS",
   "[LEFT MOUSE]  Add cells",
@@ -178,11 +179,13 @@ Ui::Init ()
   LoadGuiTheme ();
   font = GuiGetFont ();
   presetItems.clear ();
-  for (const Rule &p : RulePresets ())
-    {
-      presetItems += p.name + ";";
-    }
+  for (const Rule &p : RulePresets (false))
+    presetItems += p.name + ";";
   presetItems += "Custom";
+  presetItems2D.clear ();
+  for (const Rule &p : RulePresets (true))
+    presetItems2D += p.name + ";";
+  presetItems2D += "Custom";
 }
 
 void
@@ -298,12 +301,18 @@ Ui::DrawHud (const UiState &state, const UiInfo &info)
   std::string ruleName = rule.name.empty () ? std::string ("CUSTOM") : rule.name;
   for (char &c : ruleName)
     c = static_cast<char> (std::toupper (static_cast<unsigned char> (c)));
+  char grid[32];
+  if (world.IsPlanar ())
+    std::snprintf (grid, sizeof (grid), "2D %dx%d", world.Size (), world.Size ());
+  else
+    std::snprintf (grid, sizeof (grid), "%d^3", world.Size ());
   char status[320];
   std::snprintf (status, sizeof (status),
-                 "RULE %s  %s   |   GRID %d^3   |   CAMERA %s%s   |   %s%s   |"
+                 "RULE %s  %s   |   GRID %s   |   CAMERA %s%s   |   %s%s   |"
                  "   SECTION %s   |   STEP %.1f MS   |   FACES %s",
-                 ruleName.c_str (), rule.ToString ().c_str (), world.Size (),
-                 info.camera->Mode () != ViewMode::Orbit
+                 ruleName.c_str (), rule.ToString ().c_str (), grid,
+                 info.camera->Planar () ? "2D FRONT"
+                 : info.camera->Mode () != ViewMode::Orbit
                      ? (info.camera->Mode () == ViewMode::Fly ? "FLIGHT"
                                                               : "CINEMATIC")
                  : info.camera->UsesOrthographic () ? "ORBIT ORTHO"
@@ -312,7 +321,8 @@ Ui::DrawHud (const UiState &state, const UiInfo &info)
                          && info.camera->Mode () == ViewMode::Orbit
                      ? " (AUTO)"
                      : "",
-                 FilterName (world.Filter ()), state.xray ? " X-RAY" : "",
+                 FilterName (world.Filter ()),
+                 state.xray && !state.planar ? " X-RAY" : "",
                  SectionName (world.GetSection ()).c_str (),
                  world.LastStepMs (), FormatCount (info.faceCount).c_str ());
   Text (status, 10, h - 18, text);
@@ -445,7 +455,14 @@ Ui::DrawSimTab (Layout &l, UiState &state, const UiInfo &info,
   const World &world = *info.world;
   const float half = (l.w - 8.0f) / 2.0f;
 
-  Rectangle r = l.Row (30.0f);
+  // 3D cube or the 2D game
+  Rectangle r = l.Row (26.0f);
+  int planar = state.planar ? 1 : 0;
+  GuiToggleGroup ({ r.x, r.y, half, r.height }, "3D CUBE;2D GAME", &planar);
+  if (planar != (state.planar ? 1 : 0))
+    actions.setPlanar = planar;
+
+  r = l.Row (30.0f);
   if (GuiButton ({ r.x, r.y, half, r.height },
                  world.IsRunning () ? "#132#PAUSE" : "#131#START"))
     actions.toggleRun = true;
@@ -474,7 +491,10 @@ Ui::DrawSimTab (Layout &l, UiState &state, const UiInfo &info,
 
   Heading (l, "GRID");
   float size = static_cast<float> (state.gridSize);
-  std::snprintf (text, sizeof (text), "%d^3", state.gridSize);
+  if (state.planar)
+    std::snprintf (text, sizeof (text), "%dx%d", state.gridSize, state.gridSize);
+  else
+    std::snprintf (text, sizeof (text), "%d^3", state.gridSize);
   if (SliderRow (l, "SIZE", &size, 16.0f, 256.0f, text))
     {
       state.gridSize = std::clamp (static_cast<int> (std::lround (size / 16.0f)) * 16,
@@ -483,8 +503,7 @@ Ui::DrawSimTab (Layout &l, UiState &state, const UiInfo &info,
   r = l.Row (28.0f);
   if (state.gridSize == world.Size ())
     GuiDisable ();
-  std::string apply = "#211#APPLY " + std::to_string (state.gridSize)
-                      + "^3 (RESTARTS)";
+  std::string apply = "#211#APPLY " + std::string (text) + " (RESTARTS)";
   if (GuiButton (r, apply.c_str ()))
     actions.applyGridSize = true;
   GuiEnable ();
@@ -510,11 +529,11 @@ Ui::DrawSimTab (Layout &l, UiState &state, const UiInfo &info,
 void
 Ui::RuleChanged (UiState &state, UiActions &actions)
 {
-  int preset = FindPreset (state.rule);
+  int preset = FindPreset (state.rule, state.planar);
   if (preset >= 0)
     {
       // Keep the preset's name and recommended fill
-      Rule named = RulePresets ()[preset];
+      Rule named = RulePresets (state.planar)[preset];
       state.rule.name = named.name;
       state.rule.seedCore = named.seedCore;
       state.rule.seedDensity = named.seedDensity;
@@ -532,7 +551,8 @@ void
 Ui::DrawRuleTab (Layout &l, UiState &state, Settings &settings,
                  UiActions &actions)
 {
-  const int presetCount = static_cast<int> (RulePresets ().size ());
+  const bool planar = state.planar;
+  const int presetCount = static_cast<int> (RulePresets (planar).size ());
   // An open dropdown covers the controls below it
   if (presetEdit)
     GuiLock ();
@@ -565,6 +585,7 @@ Ui::DrawRuleTab (Layout &l, UiState &state, Settings &settings,
       Rule parsed = state.rule;
       if (Rule::Parse (ruleText, parsed))
         {
+          parsed.Limit (planar);
           state.rule = parsed;
           ruleTextError = false;
           RuleChanged (state, actions);
@@ -576,20 +597,24 @@ Ui::DrawRuleTab (Layout &l, UiState &state, Settings &settings,
     }
   if (ruleTextError)
     {
-      Text ("INVALID RULE, E.G. 4/4/5/M OR 2,6,9/4,6,8-9/10/M", l.x, l.y,
-            StyleColor (TEXT_COLOR_PRESSED));
+      Text (planar ? "INVALID RULE, E.G. 2-3/3/2/M OR /2/3/M"
+                   : "INVALID RULE, E.G. 4/4/5/M OR 2,6,9/4,6,8-9/10/M",
+            l.x, l.y, StyleColor (TEXT_COLOR_PRESSED));
       l.y += 20.0f;
     }
 
-  // Neighbour count toggles
+  // Neighbour count toggles (0..26 in the cube, 0..8 in the 2D game)
   const bool vonNeumann = state.rule.neighbourhood == Neighbourhood::VonNeumann;
+  const int maxShown = planar ? 8 : Rule::MaxNeighbours;
+  const int maxCount = state.rule.MaxCount (planar);
   auto countGrid = [&] (const char *title, uint32_t &mask) {
     Heading (l, title);
     const int perRow = 9;
     const float gap = 3.0f;
     const float cell = (l.w - gap * (perRow - 1)) / perRow;
+    const int rows = (maxShown + perRow) / perRow;
     bool changed = false;
-    for (int i = 0; i <= Rule::MaxNeighbours; i++)
+    for (int i = 0; i <= maxShown; i++)
       {
         int row = i / perRow;
         int col = i % perRow;
@@ -597,7 +622,7 @@ Ui::DrawRuleTab (Layout &l, UiState &state, Settings &settings,
                      22.0f };
         bool active = (mask >> i) & 1u;
         bool before = active;
-        if (vonNeumann && i > 6)
+        if (i > maxCount)
           GuiDisable ();
         GuiToggle (b, std::to_string (i).c_str (), &active);
         GuiEnable ();
@@ -607,7 +632,7 @@ Ui::DrawRuleTab (Layout &l, UiState &state, Settings &settings,
             changed = true;
           }
       }
-    l.y += 3.0f * (22.0f + gap) + 2.0f;
+    l.y += rows * (22.0f + gap) + 2.0f;
     return changed;
   };
   bool changed = countGrid ("SURVIVE WITH N ALIVE NEIGHBOURS", state.rule.survive);
@@ -630,17 +655,15 @@ Ui::DrawRuleTab (Layout &l, UiState &state, Settings &settings,
   r = l.Row (24.0f);
   int hood = vonNeumann ? 1 : 0;
   float hoodWidth = (r.width - 4.0f) / 2.0f;
-  GuiToggleGroup ({ r.x, r.y, hoodWidth, r.height }, "MOORE (26);VON NEUMANN (6)",
+  GuiToggleGroup ({ r.x, r.y, hoodWidth, r.height },
+                  planar ? "MOORE (8);VON NEUMANN (4)"
+                         : "MOORE (26);VON NEUMANN (6)",
                   &hood);
   if (hood != (vonNeumann ? 1 : 0))
     {
       state.rule.neighbourhood
           = hood == 1 ? Neighbourhood::VonNeumann : Neighbourhood::Moore;
-      if (hood == 1)
-        {
-          state.rule.survive &= 0x7Fu;
-          state.rule.born &= 0x7Fu;
-        }
+      state.rule.Limit (planar);
       changed = true;
     }
   if (changed)
@@ -663,7 +686,9 @@ Ui::DrawRuleTab (Layout &l, UiState &state, Settings &settings,
   GuiUnlock ();
   int active = state.presetIndex >= 0 ? state.presetIndex : presetCount;
   int before = active;
-  if (GuiDropdownBox (presetRow, presetItems.c_str (), &active, presetEdit))
+  if (GuiDropdownBox (presetRow,
+                      planar ? presetItems2D.c_str () : presetItems.c_str (),
+                      &active, presetEdit))
     {
       presetEdit = !presetEdit;
     }
@@ -682,6 +707,9 @@ Ui::DrawViewTab (Layout &l, UiState &state, Settings &settings,
   const CameraController &camera = *info.camera;
 
   Heading (l, "CAMERA");
+  // The 2D game has a fixed front view
+  if (state.planar)
+    GuiDisable ();
   Rectangle r = l.Row (24.0f);
   int mode = static_cast<int> (camera.Mode ());
   int modeBefore = mode;
@@ -694,12 +722,16 @@ Ui::DrawViewTab (Layout &l, UiState &state, Settings &settings,
   GuiCheckBox ({ r.x, r.y + 4, 16, 16 }, "AUTO ROTATE", &autoRotate);
   if (autoRotate != camera.AutoRotate ())
     actions.autoRotate = true;
+  GuiEnable ();
   if (GuiButton ({ r.x + r.width - 140.0f, r.y, 140.0f, r.height },
                  "#211#RESET VIEW"))
     actions.resetCamera = true;
   r = l.Row (22.0f);
   bool ortho = camera.Orthographic ();
+  if (state.planar)
+    GuiDisable ();
   GuiCheckBox ({ r.x, r.y + 3, 16, 16 }, "ORTHOGRAPHIC (ORBIT)", &ortho);
+  GuiEnable ();
   if (ortho != camera.Orthographic ())
     actions.toggleOrthographic = true;
   char text[32];
@@ -719,6 +751,9 @@ Ui::DrawViewTab (Layout &l, UiState &state, Settings &settings,
       state.filter = static_cast<CellFilter> (filter);
       actions.filterChanged = true;
     }
+  // Nothing to look into in the 2D game
+  if (state.planar)
+    GuiDisable ();
   r = l.Row (24.0f);
   GuiCheckBox ({ r.x, r.y + 4, 16, 16 }, "X-RAY", &state.xray);
   std::snprintf (text, sizeof (text), "%.2f", settings.xrayStrength);
@@ -754,6 +789,7 @@ Ui::DrawViewTab (Layout &l, UiState &state, Settings &settings,
       state.section = next;
       actions.sectionChanged = true;
     }
+  GuiEnable ();
 
   Heading (l, "CELLS");
   std::snprintf (text, sizeof (text), "%.0f %%", settings.cellGap * 100.0f);

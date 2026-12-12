@@ -45,7 +45,17 @@ public:
   // Orbit -> free flight -> cinematic -> orbit
   void ToggleMode ();
 
-  void ToggleAutoRotate () { autoRotate = !autoRotate; }
+  void ToggleAutoRotate ()
+  {
+    if (!planar)
+      autoRotate = !autoRotate;
+  }
+
+  // The 2D game: the camera looks at the front in an orthographic view and
+  // can't turn (right or middle mouse drag pans, the wheel zooms). Switching
+  // resets the view.
+  void SetPlanar (bool enabled);
+  bool Planar () const { return planar; }
   bool AutoRotate () const { return autoRotate; }
 
   // True while the right mouse button controls the view
@@ -57,7 +67,7 @@ public:
   // Is the current camera orthographic?
   bool UsesOrthographic () const
   {
-    return orthographic && mode == ViewMode::Orbit;
+    return (orthographic || planar) && mode == ViewMode::Orbit;
   }
 
   // Middle mouse click (without dragging) since the last call: the screen
@@ -202,6 +212,7 @@ private:
   bool skipMouseDelta = false;
 
   bool orthographic = false;
+  bool planar = false;
   float aspect = 16.0f / 9.0f;
   bool hasHall = false;
   Vector3 hallMin{ 0, 0, 0 };

@@ -109,16 +109,21 @@ struct FaceList
   size_t Size () const { return faces.size (); }
 };
 
-// Cubic grid of size^3 cells running a multi-state 3D cellular automaton
+// Grid of size x size x depth cells running a multi-state cellular
+// automaton: a cube (depth == size) or a single plane (depth == 1, the 2D
+// game, neighbours only within the plane)
 class Automaton
 {
 public:
   static constexpr int MinSize = 16;
   static constexpr int MaxSize = 256; // limited by the 8 bit coordinates
 
-  explicit Automaton (int size);
+  // layers: 1 = a single plane, anything else = a cube
+  explicit Automaton (int size, int layers = 0);
 
   int Size () const { return n; }
+  int Depth () const { return depth; }
+  bool IsPlanar () const { return depth == 1; }
 
   uint8_t Get (int x, int y, int z) const { return cells[Index (x, y, z)]; }
   void Set (int x, int y, int z, uint8_t state);
@@ -158,6 +163,7 @@ private:
   }
 
   int n;
+  int depth;                  // cells along z
   std::vector<uint8_t> cells; // current generation
   std::vector<uint8_t> next;  // previous generation right after Step
   std::vector<uint8_t> sumX;  // alive count along x (scratch)

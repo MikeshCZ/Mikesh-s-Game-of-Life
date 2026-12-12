@@ -40,7 +40,9 @@ struct Settings
 
   // Simulation
   int gridSize = 128;           // cells along one edge of the cube (16-256)
+  bool mode2D = false;          // the 2D game (a single layer) instead
   std::string rule = "4/4/5/M"; // survive/born/states/neighbourhood
+  std::string rule2D = "2-3/3/2/M"; // rule of the 2D game (Conway's Life)
   bool wrapEdges = false;       // cells on opposite faces are neighbours
   float simSpeed = 10.0f;       // generations per second, 0 = max
   float randomCore = 0.35f;     // random fill: core size relative to grid

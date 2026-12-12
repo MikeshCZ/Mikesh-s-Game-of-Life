@@ -130,6 +130,8 @@ struct DevOptions
   unsigned int seed = 0;  // random fill seed, 0 = random
   long long stopAt = -1;  // pause the simulation at this generation
   bool ortho = false;
+  bool planar = false;    // start in the 2D game
+  float togglePlanar = -1.0f; // switch 3D <-> 2D after this many seconds
   std::string view;       // view from: front, back, left, right, top, ...
   Vector2 pivotClick{ -1.0f, -1.0f }; // middle click here after 1 second
   bool doubleClick = false;           // middle double click after 2 seconds
@@ -192,6 +194,10 @@ ParseArguments (int argc, char **argv)
         o.delay = static_cast<float> (std::atof (argv[++i]));
       else if (arg == "--ortho")
         o.ortho = true;
+      else if (arg == "--2d")
+        o.planar = true;
+      else if (arg == "--toggle-2d" && hasValue)
+        o.togglePlanar = static_cast<float> (std::atof (argv[++i]));
       else if (arg == "--view" && hasValue)
         o.view = argv[++i];
       else if (arg == "--pivot-click" && i + 2 < argc)
@@ -345,17 +351,40 @@ main (int argc, char **argv)
   state.menuOpen = dev.showMenu;
   state.tab = std::clamp (dev.tab, 0, 3);
 
-  Rule::Parse (settings.rule, state.rule); // validated in Settings::Startup
-  state.presetIndex = FindPreset (state.rule);
-  if (dev.preset >= 0 && dev.preset < static_cast<int> (RulePresets ().size ()))
+  // Each mode keeps its own rule (validated in Settings::Startup)
+  state.planar = settings.mode2D || dev.planar;
+  {
+    Rule cubeRule;
+    Rule planeRule;
+    Rule::Parse (settings.rule, cubeRule);
+    Rule::Parse (settings.rule2D, planeRule);
+    planeRule.Limit (true);
+    for (Rule *r : { &cubeRule, &planeRule })
+      {
+        const bool planar = r == &planeRule;
+        int preset = FindPreset (*r, planar);
+        if (preset >= 0)
+          *r = RulePresets (planar)[preset];
+      }
+    state.rule = state.planar ? planeRule : cubeRule;
+    state.otherRule = state.planar ? cubeRule : planeRule;
+  }
+  state.presetIndex = FindPreset (state.rule, state.planar);
+  if (dev.preset >= 0
+      && dev.preset < static_cast<int> (RulePresets (state.planar).size ()))
     state.presetIndex = dev.preset;
   if (state.presetIndex >= 0)
-    state.rule = RulePresets ()[state.presetIndex];
-  // Random fill: the preset's recommended one, or the config values
-  state.fillCore = state.rule.seedCore > 0.0f ? state.rule.seedCore
-                                              : settings.randomCore;
-  state.fillDensity = state.rule.seedCore > 0.0f ? state.rule.seedDensity
-                                                 : settings.randomDensity;
+    state.rule = RulePresets (state.planar)[state.presetIndex];
+  // Random fill: the preset's recommended one, or the config values (the
+  // 2D game: most of the plane)
+  auto defaultFill = [&] () {
+    const bool known = state.rule.seedCore > 0.0f;
+    state.fillCore = known ? state.rule.seedCore
+                           : (state.planar ? 0.8f : settings.randomCore);
+    state.fillDensity = known ? state.rule.seedDensity
+                              : (state.planar ? 0.3f : settings.randomDensity);
+  };
+  defaultFill ();
 
   // ---------- Simulation ----------
   ThreadPool pool;
@@ -372,18 +401,49 @@ main (int argc, char **argv)
   state.section.position
       = dev.sectionPos >= 0 ? dev.sectionPos : settings.gridSize / 2;
 
-  // (Re)create the world, e.g. when the grid size changes
+  // Where the cells are: the cube, or in the 2D game a single layer in the
+  // middle of where the cube was (facing the front)
+  Vector3 gridOrigin = GridOrigin;
+  Vector3 gridExtent{ WorldSize, WorldSize, WorldSize };
+  auto updateGridBox = [&] (int size) {
+    const float cell = WorldSize / static_cast<float> (size);
+    gridOrigin = state.planar
+                     ? Vector3{ GridOrigin.x, GridOrigin.y, -0.5f * cell }
+                     : GridOrigin;
+    gridExtent = { WorldSize, WorldSize, state.planar ? cell : WorldSize };
+  };
+  updateGridBox (settings.gridSize);
+  // The section doesn't apply to the 2D game
+  auto shownSection = [&] () {
+    return state.planar ? Section{} : state.section;
+  };
+
+  Lab lab;
+  if (!lab.Load ("assets/shaders/lab.vs", "assets/shaders/lab.fs", gridOrigin,
+                 gridExtent, settings.labLightStrength))
+    {
+      TraceLog (LOG_ERROR, "Failed to load the laboratory shaders");
+    }
+
+  // (Re)create the world, e.g. when the grid size or the mode changes
+  bool labBuilt = false;
   auto createWorld = [&] (int size) {
     world.reset (); // waits for a running generation
-    world = std::make_unique<World> (size, state.rule, pool);
+    world = std::make_unique<World> (size, state.planar ? 1 : 0, state.rule,
+                                     pool);
     world->SetWrapEdges (settings.wrapEdges);
     world->SetSpeed (SpeedStep (state.speedStep));
     world->SetTransitions (settings.transitions);
     world->SetAllFaces (settings.cellGap > 0.001f);
     world->SetFilter (state.filter);
     state.section.position = std::clamp (state.section.position, 0, size - 1);
-    world->SetSection (state.section);
-    cells.SetGrid (size, WorldSize, GridOrigin);
+    world->SetSection (shownSection ());
+    updateGridBox (size);
+    cells.SetGrid (size, world->Depth (), WorldSize, gridOrigin);
+    // The frame around the cells follows them
+    if (labBuilt)
+      lab.SetCube (gridOrigin, gridExtent, settings.labLightStrength);
+    labBuilt = true;
     state.gridSize = size;
   };
   auto randomize = [&] () {
@@ -396,7 +456,7 @@ main (int argc, char **argv)
   };
   auto choosePreset = [&] (int index) {
     state.presetIndex = index;
-    state.rule = RulePresets ()[index];
+    state.rule = RulePresets (state.planar)[index];
     state.fillCore = state.rule.seedCore;
     state.fillDensity = state.rule.seedDensity;
     applyRule ();
@@ -411,7 +471,7 @@ main (int argc, char **argv)
       world->Clear ();
       world->Stop ();
       state.section = { SectionMode::Slice, 1, world->Size () / 2, 1 };
-      world->SetSection (state.section);
+      world->SetSection (shownSection ());
     }
 
   // ---------- Rendering ----------
@@ -423,12 +483,6 @@ main (int argc, char **argv)
     {
       TraceLog (LOG_ERROR, "Failed to load the post processing shaders");
     }
-  Lab lab;
-  if (!lab.Load ("assets/shaders/lab.vs", "assets/shaders/lab.fs", GridOrigin,
-                 WorldSize, settings.labLightStrength))
-    {
-      TraceLog (LOG_ERROR, "Failed to load the laboratory shaders");
-    }
   CellLights cellLights;
   CellPainter painter;
 
@@ -437,6 +491,8 @@ main (int argc, char **argv)
   camera.SetBounds (lab.BoundsMin (), lab.BoundsMax ());
   camera.SetHall (lab.HallMin (), lab.HallMax ());
   camera.SetOrbitSphere (lab.SphereCenter (), lab.SphereRadius ());
+  if (state.planar)
+    camera.SetPlanar (true);
   camera.Zoom (dev.zoom);
   if (dev.yaw < 999.0f || dev.pitch < 999.0f)
     camera.SetAngles (dev.yaw < 999.0f ? dev.yaw : -2.2f,
@@ -464,7 +520,7 @@ main (int argc, char **argv)
     Ray ray = GetScreenToWorldRay (screen, view);
     const float cell = cells.CellSize ();
     CellHit hit;
-    Vector3 origin = Vector3Scale (Vector3Subtract (ray.position, GridOrigin),
+    Vector3 origin = Vector3Scale (Vector3Subtract (ray.position, gridOrigin),
                                    1.0f / cell);
     if (world->Raycast (origin, ray.direction,
                         static_cast<float> (world->Size ()) * 8.0f, hit))
@@ -531,7 +587,9 @@ main (int argc, char **argv)
 
       const Vector2 mouse = GetMousePosition ();
       const bool panelWantsMouse = ui.WantsMouse (mouse, state);
-      const bool cubeWantsMouse = !state.hudHidden && viewCube.WantsMouse (mouse);
+      // (no view cube in the 2D game, its view is fixed)
+      const bool showCube = !state.hudHidden && !state.planar;
+      const bool cubeWantsMouse = showCube && viewCube.WantsMouse (mouse);
       const bool uiWantsMouse = panelWantsMouse || cubeWantsMouse;
       if (IsMouseButtonPressed (MOUSE_BUTTON_LEFT))
         mouseCapturedByUi = uiWantsMouse;
@@ -587,16 +645,21 @@ main (int argc, char **argv)
             }
           if (IsKeyPressed (KEY_LEFT_BRACKET) || IsKeyPressed (KEY_RIGHT_BRACKET))
             {
-              int count = static_cast<int> (RulePresets ().size ());
+              int count = static_cast<int> (RulePresets (state.planar).size ());
               int step = IsKeyPressed (KEY_RIGHT_BRACKET) ? 1 : -1;
               state.presetIndex = state.presetIndex < 0
                                       ? (step > 0 ? 0 : count - 1)
                                       : (state.presetIndex + step + count) % count;
               actions.presetChosen = true;
             }
-          if (IsKeyPressed (KEY_X))
+          if (IsKeyPressed (KEY_TWO) || IsKeyPressed (KEY_KP_2))
+            actions.setPlanar = 1;
+          if (IsKeyPressed (KEY_THREE) || IsKeyPressed (KEY_KP_3))
+            actions.setPlanar = 0;
+          // X-ray and the section only make sense in the cube
+          if (IsKeyPressed (KEY_X) && !state.planar)
             state.xray = !state.xray;
-          if (IsKeyPressed (KEY_C))
+          if (IsKeyPressed (KEY_C) && !state.planar)
             {
               if (shift)
                 state.section.axis = (state.section.axis + 1) % 3;
@@ -612,7 +675,8 @@ main (int argc, char **argv)
             move -= stepSize;
           if (alt && !uiWantsMouse)
             move += static_cast<int> (GetMouseWheelMove ()) * stepSize;
-          if (move != 0 && state.section.mode != SectionMode::Off)
+          if (move != 0 && state.section.mode != SectionMode::Off
+              && !state.planar)
             state.section.position = std::clamp (state.section.position + move,
                                                  0, world->Size () - 1);
           if (IsKeyPressed (KEY_TAB))
@@ -653,7 +717,7 @@ main (int argc, char **argv)
       // every frame, the world ignores unchanged ones
       world->SetSpeed (SpeedStep (state.speedStep));
       world->SetWrapEdges (settings.wrapEdges);
-      world->SetSection (state.section);
+      world->SetSection (shownSection ());
 
       // Resizing the window by hand changes the window size in the settings
       if (IsWindowResized () && !state.fullscreen && !IsWindowMaximized ())
@@ -664,7 +728,7 @@ main (int argc, char **argv)
       camera.SetMouseSensitivity (settings.mouseSensitivity);
       camera.SetInvertY (settings.invertMouseY);
       camera.SetFov (settings.fov);
-      if (!state.hudHidden)
+      if (showCube)
         {
           const bool fakeMouse = dev.cubeMouse.x >= 0.0f;
           viewCube.Update (camera,
@@ -704,10 +768,11 @@ main (int argc, char **argv)
 
       // Faces hidden inside the cell mass are culled while the camera is
       // outside of it
+      const bool xrayOn = state.xray && !state.planar;
       world->SetViewer (Vector3Scale (Vector3Subtract (view.position,
-                                                       GridOrigin),
+                                                       gridOrigin),
                                       1.0f / cells.CellSize ()),
-                        state.xray);
+                        xrayOn);
 
       // Drawing cells with the mouse (not while the camera or UI use it)
       bool paintMouse = !uiWantsMouse && !mouseCapturedByUi
@@ -724,7 +789,7 @@ main (int argc, char **argv)
           painter.SimulateButton (elapsed > 0.3f && elapsed < 2.5f ? 1 : 0);
           paintMouse = true;
         }
-      painter.Update (view, *world, GridOrigin, cells.CellSize (), paintMouse);
+      painter.Update (view, *world, gridOrigin, cells.CellSize (), paintMouse);
 
       world->Update (dt);
       if (dev.stopAt >= 0 && world->IsRunning ()
@@ -736,22 +801,22 @@ main (int argc, char **argv)
           cells.Upload (world->Faces ());
           cells.UploadLod (world->LodFaces (), world->LodFactor ());
           cellLights.SetEmission (world->GetEmission (), cells.Palette (),
-                                  cells.Glow (), GridOrigin, cells.CellSize (),
+                                  cells.Glow (), gridOrigin, cells.CellSize (),
                                   world->Size (), settings.cellLightStrength);
         }
       cellLights.Blend (world->TransitionProgress ());
 
       renderParams.cellScale = 1.0f - settings.cellGap;
       renderParams.transition = world->TransitionProgress ();
-      renderParams.xray = state.xray ? settings.xrayStrength : 0.0f;
+      renderParams.xray = xrayOn ? settings.xrayStrength : 0.0f;
       renderParams.time = static_cast<float> (GetTime ());
 
       // World coordinates of the section planes
       const Section &shown = world->GetSection ();
       const float cellSize = cells.CellSize ();
-      const float axisOrigin = shown.axis == 0   ? GridOrigin.x
-                               : shown.axis == 1 ? GridOrigin.y
-                                                 : GridOrigin.z;
+      const float axisOrigin = shown.axis == 0   ? gridOrigin.x
+                               : shown.axis == 1 ? gridOrigin.y
+                                                 : gridOrigin.z;
       renderParams.sectionAxis = -1;
       renderParams.sectionLow = -1e9f;
       renderParams.sectionHigh = 1e9f;
@@ -806,14 +871,14 @@ main (int argc, char **argv)
           rlMultMatrixf (MatrixToFloatV (MatrixScale (1.0f, -1.0f, 1.0f)).v);
           rlSetCullFace (RL_CULL_FACE_FRONT);
           // The reflection is blurry: the coarse cells are enough
-          if (!state.xray)
+          if (!xrayOn)
             cells.Draw (mirroredCamera, renderParams, true);
           labFrame.reflectionPass = true;
           labFrame.cameraPosition = mirroredCamera;
           labFrame.targetWidth = post.ReflectionWidth ();
           labFrame.targetHeight = post.ReflectionHeight ();
           lab.Draw (labFrame);
-          if (state.xray)
+          if (xrayOn)
             cells.Draw (mirroredCamera, renderParams, true);
           rlDrawRenderBatchActive ();
           rlSetCullFace (RL_CULL_FACE_BACK);
@@ -826,7 +891,7 @@ main (int argc, char **argv)
       // must come after everything solid.
       post.BeginScene (Background);
       BeginMode3D (view);
-      if (!state.xray)
+      if (!xrayOn)
         cells.Draw (shadingEye, renderParams);
       labFrame.reflectionPass = false;
       labFrame.cameraPosition = shadingEye;
@@ -835,7 +900,7 @@ main (int argc, char **argv)
       labFrame.targetWidth = post.Width ();
       labFrame.targetHeight = post.Height ();
       lab.Draw (labFrame);
-      if (state.xray)
+      if (xrayOn)
         cells.Draw (shadingEye, renderParams);
       if (renderParams.sectionAxis >= 0)
         {
@@ -843,7 +908,7 @@ main (int argc, char **argv)
             DrawSectionPlane (shown.axis, renderParams.sectionLow);
           DrawSectionPlane (shown.axis, renderParams.sectionHigh);
         }
-      painter.DrawPreview (GridOrigin, cellSize);
+      painter.DrawPreview (gridOrigin, cellSize);
       EndMode3D ();
       post.EndScene ();
 
@@ -894,7 +959,7 @@ main (int argc, char **argv)
                                 viewForward)
                  > 0.0f)
         DrawPivotMarker (GetWorldToScreen (camera.Pivot (), view), marker);
-      if (!state.hudHidden)
+      if (showCube)
         viewCube.Draw (view, camera, actions.resetCamera);
       UiInfo info;
       info.world = world.get ();
@@ -930,6 +995,32 @@ main (int argc, char **argv)
         world->IsRunning () ? world->Stop () : world->Start ();
       if (actions.step)
         world->StepOnce ();
+      if (dev.togglePlanar >= 0.0f && elapsed > dev.togglePlanar)
+        {
+          actions.setPlanar = state.planar ? 0 : 1;
+          dev.togglePlanar = -1.0f;
+        }
+      if (actions.setPlanar >= 0 && (actions.setPlanar == 1) != state.planar)
+        {
+          // Keep the middle layer: 3D -> 2D takes it out of the cube, 2D ->
+          // 3D puts the plane into the middle of the cube
+          const std::vector<uint8_t> layer = world->Layer (world->Depth () / 2);
+          const bool running = world->IsRunning ();
+          const int size = world->Size ();
+          state.planar = actions.setPlanar == 1;
+          std::swap (state.rule, state.otherRule);
+          state.presetIndex = FindPreset (state.rule, state.planar);
+          defaultFill ();
+          cells.SetPalette (state.rule.states);
+          createWorld (size);
+          world->SetLayer (state.planar ? 0 : size / 2, layer,
+                           state.rule.states);
+          if (running)
+            world->Start ();
+          camera.SetPlanar (state.planar);
+          state.message = state.planar ? "2D GAME" : "3D CUBE";
+          state.messageTime = 2.0f;
+        }
       if (actions.presetChosen && state.presetIndex >= 0)
         choosePreset (state.presetIndex);
       if (actions.ruleChanged)
@@ -961,7 +1052,7 @@ main (int argc, char **argv)
         lab.SetLightStrength (settings.labLightStrength);
       if (actions.cellLightChanged)
         cellLights.SetEmission (world->GetEmission (), cells.Palette (),
-                                cells.Glow (), GridOrigin, cells.CellSize (),
+                                cells.Glow (), gridOrigin, cells.CellSize (),
                                 world->Size (), settings.cellLightStrength);
       if (actions.musicChanged && musicLoaded)
         {
@@ -998,7 +1089,10 @@ main (int argc, char **argv)
         }
       if (actions.saveSettings)
         {
-          settings.rule = state.rule.ToString ();
+          settings.mode2D = state.planar;
+          settings.rule = (state.planar ? state.otherRule : state.rule).ToString ();
+          settings.rule2D
+              = (state.planar ? state.rule : state.otherRule).ToString ();
           settings.gridSize = world->Size ();
           settings.simSpeed = SpeedStep (state.speedStep);
           settings.randomCore = state.fillCore;
