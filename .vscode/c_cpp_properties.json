@@ -6,7 +6,8 @@
             "name": "Mac",
             "includePath": [
                 "${workspaceFolder}/src",
-                "${workspaceFolder}/include",
+                "${workspaceFolder}/build/external/raygui-master/src",
+                "${workspaceFolder}/build/external/raygui-master/styles/cyber",
                 "${workspaceFolder}/build/external/raylib-master/src"
             ],
             "defines": ["DEBUG", "GRAPHICS_API_OPENGL_33", "PLATFORM_DESKTOP_GLFW"],
@@ -23,7 +24,8 @@
             "name": "Win32",
             "includePath": [
                 "${workspaceFolder}/src",
-                "${workspaceFolder}/include",
+                "${workspaceFolder}/build/external/raygui-master/src",
+                "${workspaceFolder}/build/external/raygui-master/styles/cyber",
                 "${workspaceFolder}/build/external/raylib-master/src"
             ],
             "defines": ["DEBUG", "GRAPHICS_API_OPENGL_33", "PLATFORM_DESKTOP_GLFW", "UNICODE", "_UNICODE"],
@@ -37,7 +39,8 @@
             "name": "Linux",
             "includePath": [
                 "${workspaceFolder}/src",
-                "${workspaceFolder}/include",
+                "${workspaceFolder}/build/external/raygui-master/src",
+                "${workspaceFolder}/build/external/raygui-master/styles/cyber",
                 "${workspaceFolder}/build/external/raylib-master/src"
             ],
             "defines": ["DEBUG", "GRAPHICS_API_OPENGL_33", "PLATFORM_DESKTOP_GLFW"],

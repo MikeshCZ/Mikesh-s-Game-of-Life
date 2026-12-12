@@ -1,5 +1,5 @@
 -- Mikesh's Game of Life 3D - build configuration
--- raylib (GLFW backend) downloaded from GitHub, raygui in include/
+-- raylib (GLFW backend) and raygui, both downloaded from GitHub (master)
 -- Platforms: Windows x64 (MSYS2 make or Visual Studio), macOS (ARM64/x64),
 -- Linux x64
 --
@@ -18,6 +18,7 @@ require "ecc/ecc" -- Export Compile Commands for clangd
 
 -- Paths (relative to the build/ directory)
 RAYLIB_DIR = "external/raylib-master"
+RAYGUI_DIR = "external/raygui-master"
 
 -- The shaders of the game need at least OpenGL 3.3
 newoption {
@@ -40,23 +41,32 @@ local function download_progress(total, current)
     print(string.format("Download progress (%d%%/100%%)", math.floor(ratio * 100)))
 end
 
-local function setup_raylib()
+-- Download the master branch of a GitHub repository into external/<name>-master
+-- (delete the folder to get a newer version)
+local function setup_github_master(repo, name)
     os.chdir("external")
 
-    if not os.isdir("raylib-master") then
-        if not os.isfile("raylib-master.zip") then
-            print("Downloading raylib from GitHub...")
-            http.download(
-                "https://github.com/raysan5/raylib/archive/refs/heads/master.zip",
-                "raylib-master.zip",
+    local folder = name .. "-master"
+    local archive = folder .. ".zip"
+    if not os.isdir(folder) then
+        if not os.isfile(archive) then
+            print("Downloading " .. name .. " from GitHub...")
+            local result, code = http.download(
+                "https://github.com/" .. repo .. "/archive/refs/heads/master.zip",
+                archive,
                 { progress = download_progress }
             )
+            if code ~= 200 then
+                os.remove(archive)
+                os.chdir("..")
+                error("Failed to download " .. name .. " (" .. tostring(result) .. ")")
+            end
         end
-        print("Extracting raylib...")
-        zip.extract("raylib-master.zip", os.getcwd())
-        os.remove("raylib-master.zip")
+        print("Extracting " .. name .. "...")
+        zip.extract(archive, os.getcwd())
+        os.remove(archive)
     else
-        print("raylib found in external/raylib-master")
+        print(name .. " found in external/" .. folder)
     end
 
     os.chdir("..")
@@ -67,7 +77,8 @@ if not os.isdir("external") then os.mkdir("external") end
 
 -- Only when actually generating build files (not for --help and similar)
 if _ACTION ~= nil then
-    setup_raylib()
+    setup_github_master("raysan5/raylib", "raylib")
+    setup_github_master("raysan5/raygui", "raygui")
 end
 
 --------------------------------------------------------------------------------
@@ -129,13 +140,16 @@ project(workspaceName)
         "../src/**.c",
         "../src/**.cpp",
         "../src/**.h",
-        "../src/**.hpp",
-        "../include/**.h"
+        "../src/**.hpp"
     }
 
-    includedirs { "../src", "../include" }
-    -- raylib headers as system headers: their warnings are not ours
-    externalincludedirs { RAYLIB_DIR .. "/src" }
+    includedirs { "../src" }
+    -- Third party headers as system headers: their warnings are not ours
+    externalincludedirs {
+        RAYLIB_DIR .. "/src",
+        RAYGUI_DIR .. "/src",
+        RAYGUI_DIR .. "/styles/cyber"
+    }
 
     links { "raylib" }
     dependson { "raylib" }
@@ -220,7 +234,7 @@ project(workspaceName)
     filter {}
 
     vpaths {
-        ["Header Files/*"] = { "../include/**.h", "../src/**.h", "../src/**.hpp" },
+        ["Header Files/*"] = { "../src/**.h", "../src/**.hpp" },
         ["Source Files/*"] = { "../src/**.c", "../src/**.cpp" }
     }
 

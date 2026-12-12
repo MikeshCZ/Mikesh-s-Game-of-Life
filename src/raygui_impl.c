@@ -1,8 +1,8 @@
 // raygui implementation and its "cyber" theme in their own translation unit,
 // compiled without warnings (third party code)
 #define RAYGUI_IMPLEMENTATION
-#include "raygui/raygui.h"
-#include "raygui/style_cyber.h"
+#include "raygui.h"
+#include "style_cyber.h"
 
 void
 LoadGuiTheme (void)

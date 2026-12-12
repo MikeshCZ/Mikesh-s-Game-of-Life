@@ -68,17 +68,16 @@ The project is built with [premake](https://premake.github.io/), which generates
 | Folder | Contents |
 | --- | --- |
 | `src/` | Source code of the game |
-| `include/raygui/` | [raygui](https://github.com/raysan5/raygui) 4.0 with its "cyber" style |
 | `assets/` | Music and shaders, copied next to the binary after every build |
 | `build/` | `premake5.lua`, premake binaries for macOS, Windows and Linux, the `ecc` module for `compile_commands.json` |
-| `build/external/` | [raylib](https://github.com/raysan5/raylib) (master), downloaded by premake on the first run |
+| `build/external/` | [raylib](https://github.com/raysan5/raylib) and [raygui](https://github.com/raysan5/raygui) with its "cyber" style (both master), downloaded by premake on the first run |
 | `bin/Debug/`, `bin/Release/` | The built game together with `assets/` and `config.ini` |
 
 Requirements:
 
 - A C++17 compiler with make, or Visual Studio 2022 on Windows.
 - A graphics card with OpenGL 3.3 (on macOS OpenGL 4.1, which every Mac has).
-- Internet connection for the first run of premake (it downloads raylib).
+- Internet connection for the first run of premake (it downloads raylib and raygui).
 
 The configurations are `debug_x64`, `debug_arm64`, `release_x64` and `release_arm64`. The name of the game binary comes from the name of the repository folder.
 
@@ -136,7 +135,7 @@ make config=release_x64
 
 ### Notes
 
-- raylib is downloaded from its master branch into `build/external/raylib-master`. Delete that folder and run premake again to get a newer raylib.
+- raylib and raygui are downloaded from their master branches into `build/external/raylib-master` and `build/external/raygui-master`. Delete a folder and run premake again to get a newer version.
 - `--graphics=opengl43` (e.g. `./premake5.osx gmake --graphics=opengl43`) builds raylib for OpenGL 4.3 instead of 3.3.
 - `./premake5.osx ecc` (or `premake5.exe ecc`, `./premake5 ecc`) writes `build/compile_commands.json` for clangd.
 - The `.vscode` folder contains build tasks and launch configurations for macOS, Windows and Linux. They run premake and make automatically. Debug builds are fine for playing: the simulation code is always compiled with optimizations.
