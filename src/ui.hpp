@@ -37,6 +37,8 @@ struct UiState
   Rule otherRule; // of the other mode, swapped in when switching
   float fillCore = 0.3f;    // random fill: core size relative to the grid
   float fillDensity = 0.3f; // random fill: probability of an alive cell
+  float otherFillCore = 0.3f;    // random fill of the other mode, swapped
+  float otherFillDensity = 0.3f; // in when switching (like otherRule)
   int gridSize = 128;       // requested grid size (applied with a button)
   bool music = true;
   bool fullscreen = false;

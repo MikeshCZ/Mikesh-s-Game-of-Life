@@ -24,6 +24,32 @@ ToBool (const std::string &value)
 {
   return value == "true" || value == "1" || value == "yes" || value == "on";
 }
+
+// Choices written as words: names[i] is choice i
+const char *const CameraModes[] = { "orbit", "flight", "cinematic" };
+const char *const CellFilters[] = { "all", "alive", "dying" };
+const char *const SectionModes[] = { "off", "cut", "slice" };
+const char *const Axes[] = { "x", "y", "z" };
+
+// Index of a word in names (a number is also accepted), throws when unknown
+template <size_t N>
+int
+ToChoice (const std::string &value, const char *const (&names)[N])
+{
+  for (size_t i = 0; i < N; i++)
+    {
+      if (value == names[i])
+        return static_cast<int> (i);
+    }
+  return std::stoi (value);
+}
+
+template <size_t N>
+const char *
+ChoiceName (int index, const char *const (&names)[N])
+{
+  return names[std::clamp (index, 0, static_cast<int> (N) - 1)];
+}
 }
 
 void
@@ -50,6 +76,8 @@ Settings::Validate ()
   };
   clamp (randomCore, Ranges::RandomCore);
   clamp (randomDensity, Ranges::RandomDensity);
+  clamp (randomCore2D, Ranges::RandomCore);
+  clamp (randomDensity2D, Ranges::RandomDensity);
   clamp (renderScale, Ranges::RenderScale);
   clamp (bloomStrength, Ranges::Bloom);
   clamp (exposure, Ranges::Exposure);
@@ -60,6 +88,13 @@ Settings::Validate ()
   clamp (cellGap, Ranges::CellGap);
   clamp (mouseSensitivity, Ranges::MouseSensitivity);
   clamp (fov, Ranges::Fov);
+  cameraMode = std::clamp (cameraMode, 0, 2);
+  cellFilter = std::clamp (cellFilter, 0, 2);
+  sectionMode = std::clamp (sectionMode, 0, 2);
+  sectionAxis = std::clamp (sectionAxis, 0, 2);
+  // (the position is clamped to the grid when the world is made)
+  sectionPosition = std::clamp (sectionPosition, -1, Automaton::MaxSize - 1);
+  sectionThickness = std::clamp (sectionThickness, 1, 16);
 
   Rule parsed;
   if (!Rule::Parse (rule, parsed))
@@ -106,6 +141,8 @@ Settings::SaveSettings (const std::string &filename) const
   file << "simSpeed: " << simSpeed << "\n";
   file << "randomCore: " << randomCore << "\n";
   file << "randomDensity: " << randomDensity << "\n";
+  file << "randomCore2D: " << randomCore2D << "\n";
+  file << "randomDensity2D: " << randomDensity2D << "\n";
   file << "\n# Graphics\n";
   file << "renderScale: " << renderScale << "\n";
   file << "bloomStrength: " << bloomStrength << "\n";
@@ -122,6 +159,16 @@ Settings::SaveSettings (const std::string &filename) const
   file << "mouseSensitivity: " << mouseSensitivity << "\n";
   file << "invertMouseY: " << b (invertMouseY) << "\n";
   file << "fov: " << fov << "\n";
+  file << "\n# View\n";
+  file << "cameraMode: " << ChoiceName (cameraMode, CameraModes) << "\n";
+  file << "autoRotate: " << b (autoRotate) << "\n";
+  file << "orthographic: " << b (orthographic) << "\n";
+  file << "cellFilter: " << ChoiceName (cellFilter, CellFilters) << "\n";
+  file << "xray: " << b (xray) << "\n";
+  file << "sectionMode: " << ChoiceName (sectionMode, SectionModes) << "\n";
+  file << "sectionAxis: " << ChoiceName (sectionAxis, Axes) << "\n";
+  file << "sectionPosition: " << sectionPosition << "\n";
+  file << "sectionThickness: " << sectionThickness << "\n";
 }
 
 bool
@@ -180,6 +227,10 @@ Settings::LoadSettings (const std::string &filename)
             randomCore = std::stof (value);
           else if (key == "randomDensity")
             randomDensity = std::stof (value);
+          else if (key == "randomCore2D")
+            randomCore2D = std::stof (value);
+          else if (key == "randomDensity2D")
+            randomDensity2D = std::stof (value);
           else if (key == "renderScale")
             renderScale = std::stof (value);
           else if (key == "bloomStrength")
@@ -208,6 +259,24 @@ Settings::LoadSettings (const std::string &filename)
             invertMouseY = ToBool (value);
           else if (key == "fov")
             fov = std::stof (value);
+          else if (key == "cameraMode")
+            cameraMode = ToChoice (value, CameraModes);
+          else if (key == "autoRotate")
+            autoRotate = ToBool (value);
+          else if (key == "orthographic")
+            orthographic = ToBool (value);
+          else if (key == "cellFilter")
+            cellFilter = ToChoice (value, CellFilters);
+          else if (key == "xray")
+            xray = ToBool (value);
+          else if (key == "sectionMode")
+            sectionMode = ToChoice (value, SectionModes);
+          else if (key == "sectionAxis")
+            sectionAxis = ToChoice (value, Axes);
+          else if (key == "sectionPosition")
+            sectionPosition = std::stoi (value);
+          else if (key == "sectionThickness")
+            sectionThickness = std::stoi (value);
           // Unknown keys (e.g. from the old 2D version or the removed "msaa")
           // are ignored
         }

@@ -124,8 +124,8 @@ struct DevOptions
   float labLight = -1.0f;
   float cellLight = -1.0f;
   int reflections = -1;
-  int section = 0; // 1 = cut, 2 = slice
-  int sectionAxis = 0;
+  int section = -1; // 0 = off, 1 = cut, 2 = slice, -1 = from config.ini
+  int sectionAxis = -1;
   int sectionPos = -1;
   unsigned int seed = 0;  // random fill seed, 0 = random
   long long stopAt = -1;  // pause the simulation at this generation
@@ -353,9 +353,12 @@ main (int argc, char **argv)
   state.music = settings.music;
   state.fullscreen = settings.fullscreen;
   state.speedStep = ClosestSpeedStep (settings.simSpeed);
-  state.xray = dev.xray;
+  state.xray = settings.xray || dev.xray;
+  state.filter = static_cast<CellFilter> (settings.cellFilter);
   state.helpOpen = dev.showHelp;
-  state.menuOpen = dev.showMenu;
+  // The control panel is open at the start (after the intro). Automated
+  // screenshots show it only when --menu asks for it.
+  state.menuOpen = dev.showMenu || dev.screenshot.empty ();
   state.tab = std::clamp (dev.tab, 0, 3);
 
   // Each mode keeps its own rule (validated in Settings::Startup)
@@ -382,16 +385,19 @@ main (int argc, char **argv)
     state.presetIndex = dev.preset;
   if (state.presetIndex >= 0)
     state.rule = RulePresets (state.planar)[state.presetIndex];
-  // Random fill: the preset's recommended one, or the config values (the
-  // 2D game: most of the plane)
-  auto defaultFill = [&] () {
-    const bool known = state.rule.seedCore > 0.0f;
-    state.fillCore = known ? state.rule.seedCore
-                           : (state.planar ? 0.8f : settings.randomCore);
-    state.fillDensity = known ? state.rule.seedDensity
-                              : (state.planar ? 0.3f : settings.randomDensity);
-  };
-  defaultFill ();
+  // Random fill of each mode from config.ini; a preset from the command line
+  // brings its recommended one
+  state.fillCore = state.planar ? settings.randomCore2D : settings.randomCore;
+  state.fillDensity
+      = state.planar ? settings.randomDensity2D : settings.randomDensity;
+  state.otherFillCore = state.planar ? settings.randomCore : settings.randomCore2D;
+  state.otherFillDensity
+      = state.planar ? settings.randomDensity : settings.randomDensity2D;
+  if (dev.preset >= 0 && state.presetIndex == dev.preset)
+    {
+      state.fillCore = state.rule.seedCore;
+      state.fillDensity = state.rule.seedDensity;
+    }
 
   // ---------- Simulation ----------
   ThreadPool pool;
@@ -403,10 +409,17 @@ main (int argc, char **argv)
     }
   cells.SetPalette (state.rule.states);
 
-  state.section.mode = static_cast<SectionMode> (dev.section);
-  state.section.axis = std::clamp (dev.sectionAxis, 0, 2);
+  // Section from config.ini, the command line overrides it
+  state.section.mode = static_cast<SectionMode> (
+      dev.section >= 0 ? std::clamp (dev.section, 0, 2) : settings.sectionMode);
+  state.section.axis
+      = dev.sectionAxis >= 0 ? std::clamp (dev.sectionAxis, 0, 2)
+                             : settings.sectionAxis;
   state.section.position
-      = dev.sectionPos >= 0 ? dev.sectionPos : settings.gridSize / 2;
+      = dev.sectionPos >= 0             ? dev.sectionPos
+        : settings.sectionPosition >= 0 ? settings.sectionPosition
+                                        : settings.gridSize / 2;
+  state.section.thickness = settings.sectionThickness;
 
   // Where the cells are: the cube, or in the 2D game a single horizontal
   // layer at the bottom of where the cube was, seen from above
@@ -506,11 +519,14 @@ main (int argc, char **argv)
   if (dev.yaw < 999.0f || dev.pitch < 999.0f)
     camera.SetAngles (dev.yaw < 999.0f ? dev.yaw : -2.2f,
                       dev.pitch < 999.0f ? dev.pitch : -0.38f);
-  if (dev.fly)
-    camera.SetMode (ViewMode::Fly);
-  if (dev.cinematic)
-    camera.SetMode (ViewMode::Cinematic);
-  camera.SetOrthographic (dev.ortho);
+  // Camera of the VIEW tab from config.ini (the mode and the auto rotation
+  // apply to the cube only, the 2D game has a fixed view)
+  camera.SetOrthographic (settings.orthographic || dev.ortho);
+  camera.SetMode (dev.cinematic ? ViewMode::Cinematic
+                  : dev.fly     ? ViewMode::Fly
+                                : static_cast<ViewMode> (settings.cameraMode));
+  if (settings.autoRotate != camera.AutoRotate ())
+    camera.ToggleAutoRotate ();
   {
     Vector3 direction;
     if (NamedView (dev.view, direction))
@@ -1023,8 +1039,9 @@ main (int argc, char **argv)
           const int size = world->Size ();
           state.planar = actions.setPlanar == 1;
           std::swap (state.rule, state.otherRule);
+          std::swap (state.fillCore, state.otherFillCore);
+          std::swap (state.fillDensity, state.otherFillDensity);
           state.presetIndex = FindPreset (state.rule, state.planar);
-          defaultFill ();
           cells.SetPalette (state.rule.states);
           createWorld (size);
           world->SetLayer (state.planar ? 0 : size / 2, layer,
@@ -1111,10 +1128,29 @@ main (int argc, char **argv)
               = (state.planar ? state.rule : state.otherRule).ToString ();
           settings.gridSize = world->Size ();
           settings.simSpeed = SpeedStep (state.speedStep);
-          settings.randomCore = state.fillCore;
-          settings.randomDensity = state.fillDensity;
+          settings.randomCore = state.planar ? state.otherFillCore : state.fillCore;
+          settings.randomDensity
+              = state.planar ? state.otherFillDensity : state.fillDensity;
+          settings.randomCore2D
+              = state.planar ? state.fillCore : state.otherFillCore;
+          settings.randomDensity2D
+              = state.planar ? state.fillDensity : state.otherFillDensity;
           settings.music = state.music;
           settings.fullscreen = state.fullscreen;
+          // The 2D game always has the orbit camera without rotation: keep
+          // the saved choice of the cube then
+          if (!state.planar)
+            {
+              settings.cameraMode = static_cast<int> (camera.Mode ());
+              settings.autoRotate = camera.AutoRotate ();
+            }
+          settings.orthographic = camera.Orthographic ();
+          settings.cellFilter = static_cast<int> (state.filter);
+          settings.xray = state.xray;
+          settings.sectionMode = static_cast<int> (state.section.mode);
+          settings.sectionAxis = state.section.axis;
+          settings.sectionPosition = state.section.position;
+          settings.sectionThickness = state.section.thickness;
           settings.SaveSettings ("config.ini");
           state.message = "SETTINGS SAVED TO CONFIG.INI";
           state.messageTime = 3.0f;

@@ -426,6 +426,16 @@ Ui::DrawPanel (UiState &state, Settings &settings, const UiInfo &info,
     }
   l.y += 38.0f;
 
+  // Save button at the bottom of every tab, above the message line. Drawn
+  // before the tab, so an open dropdown list covers it; locked while a
+  // list is open, so a click on the list does not reach it.
+  if (presetEdit || sizeEdit)
+    GuiLock ();
+  const Rectangle save{ l.x, panel.y + panel.height - 64.0f, l.w, 30.0f };
+  if (GuiButton (save, "#6#SAVE SETTINGS TO CONFIG.INI"))
+    actions.saveSettings = true;
+  GuiUnlock ();
+
   switch (state.tab)
     {
     case 0:
@@ -891,11 +901,6 @@ Ui::DrawGfxTab (Layout &l, UiState &state, Settings &settings,
     actions.musicChanged = true;
   GuiCheckBox ({ r.x + 2.0f * third, r.y + 3, 16, 16 }, "PLAY INTRO",
                &settings.playIntro);
-
-  l.y += 8.0f;
-  r = l.Row (30.0f);
-  if (GuiButton (r, "#6#SAVE SETTINGS TO CONFIG.INI"))
-    actions.saveSettings = true;
 
   // Window sizes that fit on the monitor plus the current one (it may come
   // from config.ini or from resizing the window by hand). Drawn last, so

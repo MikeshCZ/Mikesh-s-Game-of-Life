@@ -45,8 +45,10 @@ struct Settings
   std::string rule2D = "2-3/3/2/M"; // rule of the 2D game (Conway's Life)
   bool wrapEdges = false;       // cells on opposite faces are neighbours
   float simSpeed = 10.0f;       // generations per second, 0 = max
-  float randomCore = 0.35f;     // random fill: core size relative to grid
-  float randomDensity = 0.35f;  // random fill: probability of alive cell
+  float randomCore = 0.3f;      // random fill: core size relative to grid
+  float randomDensity = 0.3f;   // random fill: probability of alive cell
+  float randomCore2D = 0.8f;    // random fill of the 2D game
+  float randomDensity2D = 0.3f;
 
   // Graphics
   float renderScale = 1.0f;     // internal resolution (0.5 - 1.0)
@@ -65,6 +67,17 @@ struct Settings
   float mouseSensitivity = 1.0f;
   bool invertMouseY = false;
   float fov = 60.0f;            // vertical field of view in degrees
+
+  // View (the VIEW tab of the control panel)
+  int cameraMode = 0;           // 0 = orbit, 1 = flight, 2 = cinematic (3D)
+  bool autoRotate = false;      // orbit camera turns by itself (3D)
+  bool orthographic = false;    // orthographic orbit camera
+  int cellFilter = 0;           // 0 = all, 1 = alive only, 2 = dying only
+  bool xray = false;
+  int sectionMode = 0;          // 0 = off, 1 = cut, 2 = slice
+  int sectionAxis = 0;          // 0 = x, 1 = y, 2 = z
+  int sectionPosition = -1;     // cell index, -1 = middle of the grid
+  int sectionThickness = 1;     // layers of the slice
 
   // Load config.ini (if present), clamp the values and write the file back
   // so newly added keys show up in it
