@@ -17,8 +17,7 @@ constexpr float Split = 0.6f;        // edge / corner zones of a face
 constexpr float DragSpeed = 0.01f;   // radians per pixel
 constexpr int LabelWidth = 192;
 constexpr int LabelHeight = 96;
-constexpr float AxisLength = 2.45f;  // from the corner (-1, -1, -1)
-constexpr float ViewHeight = 4.3f;   // cube units visible in the texture
+constexpr float ViewHeight = 3.9f;   // cube units visible in the texture
 
 // Faces: normal, text right, text up (right x up == normal)
 struct Face
@@ -311,15 +310,6 @@ ViewCube::DrawCube (const Camera3D &cubeCamera) const
       rlSetTexture (0);
     }
 
-  // Axes from the left bottom back corner
-  const Vector3 origin{ -1.0f, -1.0f, -1.0f };
-  const float length = AxisLength;
-  DrawCylinderEx (origin, { origin.x + length, origin.y, origin.z }, 0.045f,
-                  0.045f, 8, { 235, 80, 90, 255 });
-  DrawCylinderEx (origin, { origin.x, origin.y + length, origin.z }, 0.045f,
-                  0.045f, 8, { 120, 220, 90, 255 });
-  DrawCylinderEx (origin, { origin.x, origin.y, origin.z + length }, 0.045f,
-                  0.045f, 8, { 80, 150, 255, 255 });
   EndMode3D ();
 }
 
@@ -349,30 +339,6 @@ ViewCube::Draw (const Camera3D &view, CameraController &camera,
   DrawTexturePro (target.texture,
                   { 0, 0, static_cast<float> (pixels), -static_cast<float> (pixels) },
                   bounds, { 0, 0 }, 0.0f, Fade (WHITE, 0.94f));
-
-  // Axis names at the tips
-  const float length = AxisLength;
-  const struct
-  {
-    Vector3 tip;
-    const char *name;
-    Color color;
-  } axes[3] = {
-    { { -1.0f + length + 0.25f, -1.0f, -1.0f }, "X", { 255, 110, 120, 255 } },
-    { { -1.0f, -1.0f + length + 0.25f, -1.0f }, "Y", { 140, 235, 110, 255 } },
-    { { -1.0f, -1.0f, -1.0f + length + 0.25f }, "Z", { 110, 170, 255, 255 } },
-  };
-  const float textSize = static_cast<float> (font.baseSize);
-  for (const auto &axis : axes)
-    {
-      Vector2 p = GetWorldToScreenEx (axis.tip, cubeCamera,
-                                      static_cast<int> (bounds.width),
-                                      static_cast<int> (bounds.height));
-      Vector2 size = MeasureTextEx (font, axis.name, textSize, 1.0f);
-      DrawTextEx (font, axis.name,
-                  { bounds.x + p.x - size.x * 0.5f, bounds.y + p.y - size.y * 0.5f },
-                  textSize, 1.0f, axis.color);
-    }
 
   // Home view, perspective / orthographic
   Rectangle buttons = ButtonBounds ();

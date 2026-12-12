@@ -7,8 +7,7 @@ class CameraController;
 // It turns with the camera and shows where the front, top, ... of the
 // laboratory are. A click on a face, an edge or a corner turns the view to
 // look from there, dragging the cube rotates the orbit. Below it: the home
-// view and the perspective / orthographic switch. Axes X, Y and Z start at
-// one corner.
+// view and the perspective / orthographic switch.
 //
 // Faces: front = +Z, back = -Z, right = +X, left = -X, top = +Y,
 // bottom = -Y.

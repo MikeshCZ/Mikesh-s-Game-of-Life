@@ -181,7 +181,7 @@ Press `F1` in the game for this list and `Esc` for the control panel.
 
 The orthographic view can't be zoomed out so far that it shows anything outside the hall (from high up it looks in through the ceiling).
 
-The view cube in the top right corner turns with the camera. Click a face, an edge or a corner to look from there, drag it to rotate the view. The buttons below it reset the view and switch between the perspective and the orthographic projection. The X, Y and Z axes match the section axes.
+The view cube in the top right corner turns with the camera. Click a face, an edge or a corner to look from there, drag it to rotate the view. The buttons below it reset the view and switch between the perspective and the orthographic projection.
 
 When the grid is empty, new cells are drawn on the section plane (if a section is shown) or on the middle plane of the cube facing the camera. A one cell thick slice therefore works as a 2D drawing layer, just like the original Game of Life.
 
