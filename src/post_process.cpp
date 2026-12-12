@@ -23,11 +23,26 @@ PostProcess::Load (const char *shaderDirectory)
   upShader = LoadPostShader (shaderDirectory, "bloom_up.fs");
   compositeShader = LoadPostShader (shaderDirectory, "composite.fs");
   fxaaShader = LoadPostShader (shaderDirectory, "fxaa.fs");
+  fogShader = LoadPostShader (shaderDirectory, "fog.fs");
+  fogApplyShader = LoadPostShader (shaderDirectory, "fog_apply.fs");
   if (!IsShaderValid (downShader) || !IsShaderValid (upShader)
-      || !IsShaderValid (compositeShader) || !IsShaderValid (fxaaShader))
+      || !IsShaderValid (compositeShader) || !IsShaderValid (fxaaShader)
+      || !IsShaderValid (fogShader) || !IsShaderValid (fogApplyShader))
     {
       return false;
     }
+
+  locFogInvViewProj = GetShaderLocation (fogShader, "invViewProj");
+  locFogCameraPos = GetShaderLocation (fogShader, "cameraPos");
+  locFogDensity = GetShaderLocation (fogShader, "density");
+  locFogFalloff = GetShaderLocation (fogShader, "heightFalloff");
+  locFogAmbient = GetShaderLocation (fogShader, "ambientLight");
+  locFogLightPos = GetShaderLocation (fogShader, "lightPos");
+  locFogLightColor = GetShaderLocation (fogShader, "lightColor");
+  locFogLightRadius = GetShaderLocation (fogShader, "lightRadius");
+  locFogLightCount = GetShaderLocation (fogShader, "lightCount");
+  locFogTime = GetShaderLocation (fogShader, "time");
+  locFogApplyTexture = GetShaderLocation (fogApplyShader, "fogTexture");
 
   locDownTexel = GetShaderLocation (downShader, "srcTexel");
   locDownFirst = GetShaderLocation (downShader, "firstPass");
@@ -48,7 +63,8 @@ void
 PostProcess::Unload ()
 {
   DestroyTargets ();
-  for (Shader *s : { &downShader, &upShader, &compositeShader, &fxaaShader })
+  for (Shader *s : { &downShader, &upShader, &compositeShader, &fxaaShader,
+                     &fogShader, &fogApplyShader })
     {
       if (s->id)
         UnloadShader (*s);
@@ -84,6 +100,11 @@ PostProcess::CreateTarget (int width, int height, int format, bool depth)
       // Depth as a texture so later passes (fog, ambient occlusion) can
       // read it
       t.depth = rlLoadTextureDepth (t.width, t.height, false);
+      // Read back as exact depth values, never interpolated across edges
+      rlTextureParameters (t.depth, RL_TEXTURE_MIN_FILTER,
+                           RL_TEXTURE_FILTER_NEAREST);
+      rlTextureParameters (t.depth, RL_TEXTURE_MAG_FILTER,
+                           RL_TEXTURE_FILTER_NEAREST);
       rlFramebufferAttach (t.fbo, t.depth, RL_ATTACHMENT_DEPTH,
                            RL_ATTACHMENT_TEXTURE2D, 0);
     }
@@ -113,6 +134,9 @@ void
 PostProcess::DestroyTargets ()
 {
   DestroyTarget (scene);
+  DestroyTarget (reflection);
+  DestroyTarget (fog);
+  DestroyTarget (fogged);
   DestroyTarget (ldr);
   for (Target &t : bloomChain)
     DestroyTarget (t);
@@ -129,6 +153,10 @@ PostProcess::Resize (int width, int height)
   DestroyTargets ();
   const int hdr = PIXELFORMAT_UNCOMPRESSED_R16G16B16A16;
   scene = CreateTarget (width, height, hdr, true);
+  reflection = CreateTarget (width / 2, height / 2, hdr, true);
+  // Fog is very smooth, a quarter of the resolution is plenty
+  fog = CreateTarget (width / 4, height / 4, hdr, false);
+  fogged = CreateTarget (width, height, hdr, false);
   ldr = CreateTarget (width, height, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8,
                       false);
   int w = width;
@@ -169,6 +197,19 @@ PostProcess::EndScene ()
 }
 
 void
+PostProcess::BeginReflection (Color clearColor)
+{
+  BeginTextureMode (AsRenderTexture (reflection));
+  ClearBackground (clearColor);
+}
+
+void
+PostProcess::EndReflection ()
+{
+  EndTextureMode ();
+}
+
+void
 PostProcess::Pass (const Texture2D &src, const Target &dst, Shader shader,
                    int extraLocation, Texture2D extra)
 {
@@ -192,18 +233,54 @@ PostProcess::Pass (const Texture2D &src, const Target &dst, Shader shader,
 }
 
 void
-PostProcess::Present (const PostSettings &settings)
+PostProcess::Present (const PostSettings &settings, const FogFrame &fogFrame)
 {
   if (!scene.fbo)
     {
       return;
     }
 
+  // --- Volumetric fog at half resolution, then applied to the scene
+  Texture2D hdr = scene.color;
+  if (fogFrame.enabled && fogFrame.density > 0.0f)
+    {
+      float time = static_cast<float> (GetTime ());
+      int count = std::min (fogFrame.lightCount, FogFrame::MaxLights);
+      SetShaderValueMatrix (fogShader, locFogInvViewProj,
+                            fogFrame.invViewProjection);
+      SetShaderValue (fogShader, locFogCameraPos, &fogFrame.cameraPosition,
+                      SHADER_UNIFORM_VEC3);
+      SetShaderValue (fogShader, locFogDensity, &fogFrame.density,
+                      SHADER_UNIFORM_FLOAT);
+      SetShaderValue (fogShader, locFogFalloff, &fogFrame.heightFalloff,
+                      SHADER_UNIFORM_FLOAT);
+      SetShaderValue (fogShader, locFogAmbient, &fogFrame.ambient,
+                      SHADER_UNIFORM_VEC3);
+      SetShaderValueV (fogShader, locFogLightPos, fogFrame.lightPositions,
+                       SHADER_UNIFORM_VEC3, FogFrame::MaxLights);
+      SetShaderValueV (fogShader, locFogLightColor, fogFrame.lightColors,
+                       SHADER_UNIFORM_VEC3, FogFrame::MaxLights);
+      SetShaderValueV (fogShader, locFogLightRadius, fogFrame.lightRadii,
+                       SHADER_UNIFORM_FLOAT, FogFrame::MaxLights);
+      SetShaderValue (fogShader, locFogLightCount, &count, SHADER_UNIFORM_INT);
+      SetShaderValue (fogShader, locFogTime, &time, SHADER_UNIFORM_FLOAT);
+
+      Texture2D depth{};
+      depth.id = scene.depth;
+      depth.width = scene.width;
+      depth.height = scene.height;
+      depth.mipmaps = 1;
+      Pass (depth, fog, fogShader);
+      Pass (scene.color, fogged, fogApplyShader, locFogApplyTexture,
+            fog.color);
+      hdr = fogged.color;
+    }
+
   // --- Bloom: progressive down sampling ...
   const bool bloom = settings.bloom && !bloomChain.empty ();
   if (bloom)
     {
-      Texture2D src = scene.color;
+      Texture2D src = hdr;
       for (size_t i = 0; i < bloomChain.size (); i++)
         {
           float texel[2] = { 1.0f / src.width, 1.0f / src.height };
@@ -242,8 +319,8 @@ PostProcess::Present (const PostSettings &settings)
   SetShaderValue (compositeShader, locCompVignette, &settings.vignette,
                   SHADER_UNIFORM_FLOAT);
   SetShaderValue (compositeShader, locCompTime, &time, SHADER_UNIFORM_FLOAT);
-  Pass (scene.color, ldr, compositeShader, locCompBloom,
-        bloom ? bloomChain[0].color : scene.color);
+  Pass (hdr, ldr, compositeShader, locCompBloom,
+        bloom ? bloomChain[0].color : hdr);
 
   // --- FXAA straight to the screen
   float texel[2] = { 1.0f / ldr.width, 1.0f / ldr.height };

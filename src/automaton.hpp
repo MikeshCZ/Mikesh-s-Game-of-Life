@@ -45,6 +45,21 @@ enum class PreviousState
   Empty     // everything grows from nothing (after a random fill)
 };
 
+// Light emitted by the visible cell faces, summed in a coarse grid of
+// blocks. Used to light the laboratory with one light per block.
+struct EmissionBlock
+{
+  uint32_t faces[Rule::MaxStates] = {}; // visible faces per cell state
+  uint64_t sum[3] = {};                 // sum of the face cell coordinates
+  uint32_t total = 0;                   // all visible faces in the block
+};
+
+struct Emission
+{
+  int blocks = 0;                  // blocks along one axis
+  std::vector<EmissionBlock> data; // blocks^3, index (z * b + y) * b + x
+};
+
 // What ExtractFaces generates
 struct FaceQuery
 {
@@ -53,6 +68,8 @@ struct FaceQuery
   // Also emit faces between neighbouring cells (cells drawn with gaps)
   bool allFaces = false;
   PreviousState previous = PreviousState::Same;
+  // Size of the emission grid (blocks along one axis)
+  int emissionBlocks = 4;
 };
 
 // One visible cell face, uploaded to the GPU as two 4 byte attributes.
@@ -98,8 +115,9 @@ public:
   // Collect the cell faces that can be seen. A face is skipped only when
   // both the cell and its neighbour are visible in the previous and in the
   // current generation, so growing and shrinking cells stay closed.
+  // Optionally also sums up the emitted light per block.
   void ExtractFaces (std::vector<FaceInstance> &out, const FaceQuery &query,
-                     ThreadPool &pool) const;
+                     ThreadPool &pool, Emission *emission = nullptr) const;
 
   const AutomatonStats &Stats () const { return stats; }
   // Recount the statistics (after manual edits)

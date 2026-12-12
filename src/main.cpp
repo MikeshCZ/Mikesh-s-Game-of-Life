@@ -1,6 +1,8 @@
 ﻿#include "camera_controller.hpp"
+#include "cell_lights.hpp"
 #include "cell_renderer.hpp"
 #include "intro.hpp"
+#include "lab.hpp"
 #include "post_process.hpp"
 #include "rules.hpp"
 #include "settings.hpp"
@@ -129,29 +131,6 @@ FilterLabel (CellFilter filter)
     }
 }
 
-// Temporary environment until the laboratory arrives: dark floor with a grid
-// and a frame around the cell cube
-void
-DrawEnvironment ()
-{
-  DrawPlane ({ 0.0f, -0.01f, 0.0f }, { 600.0f, 600.0f }, { 4, 5, 8, 255 });
-
-  const float spacing = WorldSize / 8.0f;
-  const int lines = 24;
-  for (int i = -lines; i <= lines; i++)
-    {
-      float d = i * spacing;
-      float fade = 1.0f - std::fabs (static_cast<float> (i)) / (lines + 1);
-      Color c = { 10, 40, 55, static_cast<unsigned char> (200 * fade) };
-      float extent = lines * spacing;
-      DrawLine3D ({ d, 0.0f, -extent }, { d, 0.0f, extent }, c);
-      DrawLine3D ({ -extent, 0.0f, d }, { extent, 0.0f, d }, c);
-    }
-
-  DrawCubeWiresV (GridCenter, { WorldSize, WorldSize, WorldSize },
-                  { 30, 110, 140, 255 });
-}
-
 // Point on a section plane: axis = plane normal, (u, v) = offsets inside the
 // plane from the grid corner
 Vector3
@@ -239,9 +218,15 @@ struct DevOptions
   float gap = -1.0f;
   bool fly = false;
   float zoom = 1.0f;
+  float yaw = 1000.0f;   // radians, 1000 = keep default
+  float pitch = 1000.0f;
   bool showHelp = false;
   bool xray = false;
   float bloom = -1.0f;
+  float fog = -1.0f;
+  float labLight = -1.0f;
+  float cellLight = -1.0f;
+  int reflections = -1;
   int section = 0; // 1 = cut, 2 = slice
   int sectionAxis = 0;
   int sectionPos = -1;
@@ -275,6 +260,14 @@ ParseArguments (int argc, char **argv)
         o.xray = true;
       else if (arg == "--bloom" && hasValue)
         o.bloom = static_cast<float> (std::atof (argv[++i]));
+      else if (arg == "--fog" && hasValue)
+        o.fog = static_cast<float> (std::atof (argv[++i]));
+      else if (arg == "--lablight" && hasValue)
+        o.labLight = static_cast<float> (std::atof (argv[++i]));
+      else if (arg == "--celllight" && hasValue)
+        o.cellLight = static_cast<float> (std::atof (argv[++i]));
+      else if (arg == "--reflections" && hasValue)
+        o.reflections = std::atoi (argv[++i]);
       else if (arg == "--section" && hasValue)
         {
           std::string mode = argv[++i];
@@ -286,6 +279,10 @@ ParseArguments (int argc, char **argv)
         o.sectionPos = std::atoi (argv[++i]);
       else if (arg == "--show-help")
         o.showHelp = true;
+      else if (arg == "--yaw" && hasValue)
+        o.yaw = static_cast<float> (std::atof (argv[++i]));
+      else if (arg == "--pitch" && hasValue)
+        o.pitch = static_cast<float> (std::atof (argv[++i]));
       else if (arg == "--zoom" && hasValue)
         o.zoom = static_cast<float> (std::atof (argv[++i]));
     }
@@ -321,6 +318,14 @@ main (int argc, char **argv)
     settings.cellGap = std::clamp (dev.gap, 0.0f, 0.45f);
   if (dev.bloom >= 0.0f)
     settings.bloomStrength = dev.bloom;
+  if (dev.fog >= 0.0f)
+    settings.fogDensity = dev.fog;
+  if (dev.labLight >= 0.0f)
+    settings.labLightStrength = dev.labLight;
+  if (dev.cellLight >= 0.0f)
+    settings.cellLightStrength = dev.cellLight;
+  if (dev.reflections >= 0)
+    settings.reflections = dev.reflections != 0;
 
   // ##################
   // # INICIALIZATION #
@@ -404,6 +409,15 @@ main (int argc, char **argv)
     {
       TraceLog (LOG_ERROR, "Failed to load the post processing shaders");
     }
+  Lab lab;
+  if (!lab.Load ("shaders/lab.vs", "shaders/lab.fs", GridOrigin, WorldSize,
+                 settings.labLightStrength))
+    {
+      TraceLog (LOG_ERROR, "Failed to load the laboratory shaders");
+    }
+  CellLights cellLights;
+  renderParams.fogDensity = 0.0f; // the volumetric fog takes care of it
+
   PostSettings postSettings;
   postSettings.bloom = settings.bloomStrength > 0.0f;
   postSettings.bloomStrength = settings.bloomStrength;
@@ -412,9 +426,13 @@ main (int argc, char **argv)
 
   CameraController camera;
   camera.Setup (GridCenter, WorldSize);
+  camera.SetBounds (lab.BoundsMin (), lab.BoundsMax ());
   camera.SetMouseSensitivity (settings.mouseSensitivity);
   camera.SetInvertY (settings.invertMouseY);
   camera.Zoom (dev.zoom);
+  if (dev.yaw < 999.0f || dev.pitch < 999.0f)
+    camera.SetAngles (dev.yaw < 999.0f ? dev.yaw : -2.2f,
+                      dev.pitch < 999.0f ? dev.pitch : -0.38f);
   if (dev.fly)
     camera.SetMode (ViewMode::Fly);
   float elapsed = 0.0f;
@@ -608,7 +626,11 @@ main (int argc, char **argv)
       if (world.TakeFacesChanged ())
         {
           cells.Upload (world.Faces ());
+          cellLights.SetEmission (world.GetEmission (), cells.Palette (),
+                                  cells.Glow (), GridOrigin, cells.CellSize (),
+                                  world.Size (), settings.cellLightStrength);
         }
+      cellLights.Blend (world.TransitionProgress ());
 
       bool mouseForCamera = !overHelp && !dragHelp;
       camera.Update (dt, mouseForCamera || camera.IsLooking (), true, !alt);
@@ -652,11 +674,54 @@ main (int argc, char **argv)
       BeginDrawing ();
       ClearBackground (BLACK);
 
-      // 3D scene into the HDR target
+      LabFrame labFrame;
+      labFrame.cellLightPositions = cellLights.Positions ();
+      labFrame.cellLightColors = cellLights.Colors ();
+      labFrame.cellLightCount = cellLights.Count ();
+      labFrame.cellLightRadius = cellLights.Radius ();
+      labFrame.time = static_cast<float> (GetTime ());
+
+      // Mirrored scene for the floor reflection: the world is flipped at
+      // the floor plane, which also flips the triangle winding
+      if (settings.reflections)
+        {
+          const Vector3 mirroredCamera{ view.position.x, -view.position.y,
+                                        view.position.z };
+          post.BeginReflection (Background);
+          BeginMode3D (view);
+          rlMultMatrixf (MatrixToFloatV (MatrixScale (1.0f, -1.0f, 1.0f)).v);
+          rlSetCullFace (RL_CULL_FACE_FRONT);
+          if (!xray)
+            cells.Draw (mirroredCamera, renderParams);
+          labFrame.reflectionPass = true;
+          labFrame.cameraPosition = mirroredCamera;
+          labFrame.targetWidth = post.ReflectionWidth ();
+          labFrame.targetHeight = post.ReflectionHeight ();
+          lab.Draw (labFrame);
+          if (xray)
+            cells.Draw (mirroredCamera, renderParams);
+          rlDrawRenderBatchActive ();
+          rlSetCullFace (RL_CULL_FACE_BACK);
+          EndMode3D ();
+          post.EndReflection ();
+        }
+
+      // 3D scene into the HDR target. Solid cells go first, they hide most
+      // of the expensive lab pixels behind them; the see-through x-ray cells
+      // must come after everything solid.
       post.BeginScene (Background);
       BeginMode3D (view);
-      DrawEnvironment ();
-      cells.Draw (view.position, renderParams);
+      if (!xray)
+        cells.Draw (view.position, renderParams);
+      labFrame.reflectionPass = false;
+      labFrame.cameraPosition = view.position;
+      labFrame.useReflection = settings.reflections;
+      labFrame.reflection = post.ReflectionTexture ();
+      labFrame.targetWidth = post.Width ();
+      labFrame.targetHeight = post.Height ();
+      lab.Draw (labFrame);
+      if (xray)
+        cells.Draw (view.position, renderParams);
       if (renderParams.sectionAxis >= 0)
         {
           if (shown.mode == SectionMode::Slice)
@@ -666,8 +731,39 @@ main (int argc, char **argv)
       EndMode3D ();
       post.EndScene ();
 
-      // Bloom, tone mapping, anti-aliasing -> screen
-      post.Present (postSettings);
+      // Volumetric fog lit by the cells and the lab lights
+      FogFrame fog;
+      fog.enabled = settings.fogDensity > 0.0f;
+      fog.density = settings.fogDensity;
+      fog.cameraPosition = view.position;
+      {
+        Matrix viewMatrix = MatrixLookAt (view.position, view.target, view.up);
+        double aspect = static_cast<double> (post.Width ()) / post.Height ();
+        Matrix projection = MatrixPerspective (
+            view.fovy * DEG2RAD, aspect, rlGetCullDistanceNear (),
+            rlGetCullDistanceFar ());
+        fog.invViewProjection
+            = MatrixInvert (MatrixMultiply (viewMatrix, projection));
+      }
+      for (int i = 0; i < CellLights::CoarseLights; i++)
+        {
+          fog.lightPositions[fog.lightCount] = cellLights.CoarsePositions ()[i];
+          fog.lightColors[fog.lightCount] = cellLights.CoarseColors ()[i];
+          fog.lightRadii[fog.lightCount] = cellLights.CoarseRadius ();
+          fog.lightCount++;
+        }
+      for (const LabLight &light : lab.Lights ())
+        {
+          if (fog.lightCount >= FogFrame::MaxLights)
+            break;
+          fog.lightPositions[fog.lightCount] = light.position;
+          fog.lightColors[fog.lightCount] = light.color;
+          fog.lightRadii[fog.lightCount] = light.radius;
+          fog.lightCount++;
+        }
+
+      // Fog, bloom, tone mapping, anti-aliasing -> screen
+      post.Present (postSettings, fog);
 
       // Top bar
       const int screenWidth = GetScreenWidth ();
@@ -725,6 +821,7 @@ main (int argc, char **argv)
         break;
     }
 
+  lab.Unload ();
   post.Unload ();
   cells.Unload ();
   if (musicLoaded)

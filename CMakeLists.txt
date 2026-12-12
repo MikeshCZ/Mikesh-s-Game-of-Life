@@ -46,8 +46,10 @@ set(SOURCES
     src/main.cpp
     src/automaton.cpp
     src/camera_controller.cpp
+    src/cell_lights.cpp
     src/cell_renderer.cpp
     src/intro.cpp
+    src/lab.cpp
     src/post_process.cpp
     src/rules.cpp
     src/settings.cpp
@@ -59,8 +61,10 @@ set(SOURCES
 set(HEADERS
     src/automaton.hpp
     src/camera_controller.hpp
+    src/cell_lights.hpp
     src/cell_renderer.hpp
     src/intro.hpp
+    src/lab.hpp
     src/post_process.hpp
     src/rules.hpp
     src/settings.hpp

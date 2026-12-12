@@ -51,6 +51,9 @@ Settings::Validate ()
   bloomStrength = std::clamp (bloomStrength, 0.0f, 1.0f);
   exposure = std::clamp (exposure, 0.05f, 20.0f);
   xrayStrength = std::clamp (xrayStrength, 0.01f, 5.0f);
+  fogDensity = std::clamp (fogDensity, 0.0f, 0.05f);
+  cellLightStrength = std::clamp (cellLightStrength, 0.0f, 20.0f);
+  labLightStrength = std::clamp (labLightStrength, 0.0f, 20.0f);
   cellGap = std::clamp (cellGap, 0.0f, 0.45f);
   mouseSensitivity = std::clamp (mouseSensitivity, 0.05f, 10.0f);
 
@@ -99,6 +102,10 @@ Settings::SaveSettings (const std::string &filename) const
   file << "fxaa: " << b (fxaa) << "\n";
   file << "transitions: " << b (transitions) << "\n";
   file << "xrayStrength: " << xrayStrength << "\n";
+  file << "reflections: " << b (reflections) << "\n";
+  file << "fogDensity: " << fogDensity << "\n";
+  file << "cellLightStrength: " << cellLightStrength << "\n";
+  file << "labLightStrength: " << labLightStrength << "\n";
   file << "\n# Look and controls\n";
   file << "cellGap: " << cellGap << "\n";
   file << "mouseSensitivity: " << mouseSensitivity << "\n";
@@ -171,6 +178,14 @@ Settings::LoadSettings (const std::string &filename)
             transitions = ToBool (value);
           else if (key == "xrayStrength")
             xrayStrength = std::stof (value);
+          else if (key == "reflections")
+            reflections = ToBool (value);
+          else if (key == "fogDensity")
+            fogDensity = std::stof (value);
+          else if (key == "cellLightStrength")
+            cellLightStrength = std::stof (value);
+          else if (key == "labLightStrength")
+            labLightStrength = std::stof (value);
           else if (key == "cellGap")
             cellGap = std::stof (value);
           else if (key == "mouseSensitivity")

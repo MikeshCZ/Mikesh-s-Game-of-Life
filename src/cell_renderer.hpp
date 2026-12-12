@@ -35,6 +35,9 @@ public:
   Vector3 GridOrigin () const { return gridOrigin; }
   // Colors for the states of the current rule
   void SetPalette (int states);
+  // Linear base color and emission strength per state
+  const std::vector<Vector3> &Palette () const { return palette; }
+  const std::vector<float> &Glow () const { return glow; }
 
   void Upload (const std::vector<FaceInstance> &faces);
   // Must be called between BeginMode3D and EndMode3D

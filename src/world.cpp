@@ -90,7 +90,7 @@ World::Launch ()
     SetHighThreadPriority ();
     auto start = std::chrono::steady_clock::now ();
     automaton.Step (ruleCopy, wrap, pool);
-    automaton.ExtractFaces (jobFaces, jobQuery, pool);
+    automaton.ExtractFaces (jobFaces, jobQuery, pool, &jobEmission);
     auto end = std::chrono::steady_clock::now ();
     jobMs = std::chrono::duration<float, std::milli> (end - start).count ();
   });
@@ -101,6 +101,7 @@ World::Collect ()
 {
   job.get ();
   faces.swap (jobFaces);
+  std::swap (emission, jobEmission);
   stats = automaton.Stats ();
   lastStepMs = jobMs;
   generation++;
@@ -125,7 +126,7 @@ World::Rebuild (PreviousState previous)
   automaton.RecountStats (pool);
   FaceQuery rebuildQuery = query;
   rebuildQuery.previous = previous;
-  automaton.ExtractFaces (faces, rebuildQuery, pool);
+  automaton.ExtractFaces (faces, rebuildQuery, pool, &emission);
   stats = automaton.Stats ();
   facesChanged = true;
   if (previous == PreviousState::Empty && transitions)

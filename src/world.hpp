@@ -50,6 +50,7 @@ public:
   // True once after the face list changed
   bool TakeFacesChanged ();
   const std::vector<FaceInstance> &Faces () const { return faces; }
+  const Emission &GetEmission () const { return emission; }
   // 0 right after a new generation arrived, 1 when the transition is done
   float TransitionProgress () const;
 
@@ -93,5 +94,7 @@ private:
   float jobMs = 0.0f;                 // written by the job
   std::vector<FaceInstance> faces;    // shown by the renderer
   std::vector<FaceInstance> jobFaces; // written by the job
+  Emission emission;                  // light of the shown faces
+  Emission jobEmission;               // written by the job
   bool facesChanged = true;
 };

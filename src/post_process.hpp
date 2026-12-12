@@ -13,9 +13,27 @@ struct PostSettings
   bool fxaa = true;
 };
 
+// Volumetric fog input for one frame
+struct FogFrame
+{
+  static constexpr int MaxLights = 12;
+  bool enabled = true;
+  float density = 0.0005f;     // extinction at floor level
+  float heightFalloff = 0.025f;
+  Vector3 ambient{ 0.0004f, 0.0005f, 0.0008f };
+  Matrix invViewProjection{};
+  Vector3 cameraPosition{};
+  int lightCount = 0;
+  Vector3 lightPositions[MaxLights]{};
+  Vector3 lightColors[MaxLights]{};
+  float lightRadii[MaxLights]{};
+};
+
 // HDR rendering pipeline:
-//   scene (RGBA16F + depth) -> bloom (down / up sample chain)
-//   -> composite (exposure, AgX tone mapping, vignette, dither) -> FXAA
+//   scene (RGBA16F + depth) -> volumetric fog -> bloom (down / up sample
+//   chain) -> composite (exposure, AgX tone mapping, vignette, dither)
+//   -> FXAA
+// Also owns the half resolution target for the planar floor reflection.
 class PostProcess
 {
 public:
@@ -32,9 +50,16 @@ public:
   void BeginScene (Color clearColor);
   void EndScene ();
 
+  // Mirrored scene for the floor reflection (half resolution)
+  void BeginReflection (Color clearColor);
+  void EndReflection ();
+  Texture2D ReflectionTexture () const { return reflection.color; }
+  int ReflectionWidth () const { return reflection.width; }
+  int ReflectionHeight () const { return reflection.height; }
+
   // Run the post processing and draw the result over the whole screen.
   // Call between BeginDrawing and EndDrawing.
-  void Present (const PostSettings &settings);
+  void Present (const PostSettings &settings, const FogFrame &fog);
 
   unsigned int DepthTexture () const { return scene.depth; }
   Texture2D SceneTexture () const { return scene.color; }
@@ -60,6 +85,9 @@ private:
   void DestroyTargets ();
 
   Target scene;
+  Target reflection;              // mirrored scene, half resolution
+  Target fog;                     // fog in-scatter + transmittance, 1/4 res
+  Target fogged;                  // scene with fog applied
   std::vector<Target> bloomChain; // half, quarter, ... resolution
   Target ldr;                     // tone mapped image for FXAA
 
@@ -67,6 +95,8 @@ private:
   Shader upShader{};
   Shader compositeShader{};
   Shader fxaaShader{};
+  Shader fogShader{};
+  Shader fogApplyShader{};
 
   int locDownTexel = -1;
   int locDownFirst = -1;
@@ -78,6 +108,17 @@ private:
   int locCompExposure = -1;
   int locCompVignette = -1;
   int locCompTime = -1;
+  int locFogInvViewProj = -1;
+  int locFogCameraPos = -1;
+  int locFogDensity = -1;
+  int locFogFalloff = -1;
+  int locFogAmbient = -1;
+  int locFogLightPos = -1;
+  int locFogLightColor = -1;
+  int locFogLightRadius = -1;
+  int locFogLightCount = -1;
+  int locFogTime = -1;
+  int locFogApplyTexture = -1;
   int locFxaaTexel = -1;
   int locFxaaEnabled = -1;
 };

@@ -29,6 +29,10 @@ struct Settings
   bool fxaa = true;             // anti-aliasing
   bool transitions = true;      // smooth transition between generations
   float xrayStrength = 0.35f;   // brightness of the x-ray view
+  bool reflections = true;      // mirror image in the laboratory floor
+  float fogDensity = 0.0005f;   // volumetric fog, 0 = off
+  float cellLightStrength = 1.0f; // how much the cells light the lab
+  float labLightStrength = 1.0f;  // ceiling lights of the lab
 
   // Look and controls
   float cellGap = 0.0f;         // gap between cells (0 - 0.45)

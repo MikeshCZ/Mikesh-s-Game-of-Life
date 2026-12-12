@@ -21,6 +21,8 @@ public:
   void Setup (Vector3 center, float sceneSize);
   // Back to the default orbit view
   void ResetView ();
+  // Keep the camera inside this box (e.g. the walls of the hall)
+  void SetBounds (Vector3 min, Vector3 max);
 
   // Read input and move the camera. With mouseAllowed == false the mouse is
   // ignored (e.g. when it hovers over the GUI), keyboardAllowed likewise.
@@ -40,6 +42,12 @@ public:
 
   // Multiply the orbit distance (zoom in < 1 < zoom out)
   void Zoom (float factor) { distance *= factor; }
+  // View direction in radians
+  void SetAngles (float newYaw, float newPitch)
+  {
+    yaw = newYaw;
+    pitch = newPitch;
+  }
 
   float FlySpeed () const { return flySpeed; }
   void SetMouseSensitivity (float s) { sensitivity = s; }
@@ -50,6 +58,8 @@ public:
   Vector3 Forward () const;
 
 private:
+  // Orbit distance shortened so the eye stays inside the bounds
+  float EffectiveDistance () const;
   void UpdateOrbit (float dt, Vector2 mouseDelta, float wheel, bool mouse);
   void UpdateFly (float dt, Vector2 mouseDelta, float wheel, bool mouse,
                   bool keyboard);
@@ -71,6 +81,10 @@ private:
   Vector3 position{ 0, 0, 0 };
   Vector3 velocity{ 0, 0, 0 };
   float flySpeed = 10.0f;
+
+  bool hasBounds = false;
+  Vector3 boundsMin{ 0, 0, 0 };
+  Vector3 boundsMax{ 0, 0, 0 };
 
   float fovy = 60.0f;
   float sensitivity = 1.0f;

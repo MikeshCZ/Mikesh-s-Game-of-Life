@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <mutex>
 #include <random>
 
 Automaton::Automaton (int size)
@@ -258,7 +259,8 @@ Automaton::RecountStats (ThreadPool &pool)
 
 void
 Automaton::ExtractFaces (std::vector<FaceInstance> &out,
-                         const FaceQuery &query, ThreadPool &pool) const
+                         const FaceQuery &query, ThreadPool &pool,
+                         Emission *emission) const
 {
   const int size = n;
   const CellFilter filter = query.filter;
@@ -348,10 +350,24 @@ Automaton::ExtractFaces (std::vector<FaceInstance> &out,
     return packed;
   };
 
+  // Emission grid
+  const int blocks = std::clamp (query.emissionBlocks, 1, 16);
+  const size_t blockCount = static_cast<size_t> (blocks) * blocks * blocks;
+  std::mutex emissionMutex;
+  if (emission)
+    {
+      emission->blocks = blocks;
+      emission->data.assign (blockCount, EmissionBlock{});
+    }
+
   // One output list per z slice keeps the result deterministic
   std::vector<std::vector<FaceInstance> > slices (size);
 
   pool.ParallelFor (size, [&] (int begin, int end) {
+    std::vector<EmissionBlock> localEmission;
+    if (emission)
+      localEmission.assign (blockCount, EmissionBlock{});
+
     for (int z = begin; z < end; z++)
       {
         std::vector<FaceInstance> &list = slices[z];
@@ -390,6 +406,16 @@ Automaton::ExtractFaces (std::vector<FaceInstance> &out,
               if (stable && covered == 6)
                 continue; // fully enclosed, never visible
 
+              EmissionBlock *block = nullptr;
+              if (emission && nowVisible)
+                {
+                  int bx = x * blocks / size;
+                  int by = y * blocks / size;
+                  int bz = z * blocks / size;
+                  block = &localEmission[(static_cast<size_t> (bz) * blocks
+                                          + by) * blocks + bx];
+                }
+
               FaceInstance face{};
               face.x = static_cast<uint8_t> (x);
               face.y = static_cast<uint8_t> (y);
@@ -403,9 +429,34 @@ Automaton::ExtractFaces (std::vector<FaceInstance> &out,
                       face.face = static_cast<uint8_t> (d);
                       face.ao = ambientOcclusion (x, y, z, d);
                       list.push_back (face);
+                      if (block)
+                        {
+                          block->faces[s]++;
+                          block->sum[0] += x;
+                          block->sum[1] += y;
+                          block->sum[2] += z;
+                          block->total++;
+                        }
                     }
                 }
             }
+      }
+
+    if (emission)
+      {
+        std::lock_guard<std::mutex> lock (emissionMutex);
+        for (size_t b = 0; b < blockCount; b++)
+          {
+            EmissionBlock &dst = emission->data[b];
+            const EmissionBlock &src = localEmission[b];
+            if (src.total == 0)
+              continue;
+            for (int s = 0; s < Rule::MaxStates; s++)
+              dst.faces[s] += src.faces[s];
+            for (int a = 0; a < 3; a++)
+              dst.sum[a] += src.sum[a];
+            dst.total += src.total;
+          }
       }
   });
 

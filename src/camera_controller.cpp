@@ -37,6 +37,36 @@ CameraController::ResetView ()
   position = Vector3Subtract (pivot, Vector3Scale (Forward (), distance));
 }
 
+void
+CameraController::SetBounds (Vector3 min, Vector3 max)
+{
+  hasBounds = true;
+  boundsMin = min;
+  boundsMax = max;
+}
+
+float
+CameraController::EffectiveDistance () const
+{
+  if (!hasBounds)
+    return distance;
+  // Ray from the pivot backwards to the eye: where does it leave the box?
+  Vector3 back = Vector3Negate (Forward ());
+  float limit = distance;
+  const float p[3] = { pivot.x, pivot.y, pivot.z };
+  const float d[3] = { back.x, back.y, back.z };
+  const float lo[3] = { boundsMin.x, boundsMin.y, boundsMin.z };
+  const float hi[3] = { boundsMax.x, boundsMax.y, boundsMax.z };
+  for (int a = 0; a < 3; a++)
+    {
+      if (std::fabs (d[a]) < 1e-5f)
+        continue;
+      float t = ((d[a] > 0.0f ? hi[a] : lo[a]) - p[a]) / d[a];
+      limit = std::min (limit, std::max (t, 0.1f));
+    }
+  return limit;
+}
+
 Vector3
 CameraController::Forward () const
 {
@@ -48,7 +78,8 @@ CameraController::Position () const
 {
   if (mode == ViewMode::Orbit)
     {
-      return Vector3Subtract (pivot, Vector3Scale (Forward (), distance));
+      return Vector3Subtract (pivot,
+                              Vector3Scale (Forward (), EffectiveDistance ()));
     }
   return position;
 }
@@ -76,6 +107,7 @@ CameraController::SetMode (ViewMode newMode)
     {
       // Keep the exact view, just start flying from the orbit eye
       position = Position ();
+      distance = EffectiveDistance ();
       velocity = { 0, 0, 0 };
     }
   else
@@ -174,6 +206,8 @@ CameraController::UpdateOrbit (float dt, Vector2 mouseDelta, float wheel,
       float k = distance * 0.0016f;
       pivot = Vector3Add (pivot, Vector3Scale (right, -mouseDelta.x * k));
       pivot = Vector3Add (pivot, Vector3Scale (up, mouseDelta.y * k));
+      if (hasBounds)
+        pivot = Vector3Clamp (pivot, boundsMin, boundsMax);
     }
 
   if (wheel != 0.0f)
@@ -239,4 +273,6 @@ CameraController::UpdateFly (float dt, Vector2 mouseDelta, float wheel,
   float blend = 1.0f - std::exp (-dt * 8.0f);
   velocity = Vector3Lerp (velocity, target, blend);
   position = Vector3Add (position, Vector3Scale (velocity, dt));
+  if (hasBounds)
+    position = Vector3Clamp (position, boundsMin, boundsMax);
 }
