@@ -191,7 +191,7 @@ When the grid is empty, new cells are drawn on the section plane (if a section i
 | --- | --- |
 | SIM | Start, step, random fill, clear, speed, size and density of the random fill, grid size, statistics |
 | RULE | Preset, rule as text, toggles for the survive / born neighbour counts, number of states, neighbourhood, wrap around edges |
-| VIEW | Camera mode, automatic rotation, cell filter, x-ray, section (mode, axis, position, slice thickness), gap between cells |
+| VIEW | Camera mode, automatic rotation, cell filter, x-ray, section (mode, axis, position, slice thickness), gap between cells, cell grid (opacity, line width) |
 | GFX | Bloom, exposure, light of the cells and of the lab, fog, resolution, reflections, anti-aliasing, smooth transitions, music, fullscreen |
 
 The control panel is open when the game starts (after the intro). At the bottom of every tab, **SAVE TO CONFIG.INI** writes the settings to `config.ini` and **RESET DEFAULTS** sets the values of that tab back to the defaults (the table below). The reset of the SIM tab keeps the 3D / 2D choice and only moves the grid size slider, *APPLY* then restarts the world with it. The reset of the RULE tab picks the default rule as if it was chosen from the preset list.
@@ -227,6 +227,7 @@ The start-up settings live in `config.ini` next to the executable (`bin/Debug` o
 | `cellFilter`, `xray` | all, false | Cells shown (`all`, `alive`, `dying`), x-ray view |
 | `sectionMode`, `sectionAxis` | off, x | Section `off`, `cut` or `slice` along `x`, `y` or `z` |
 | `sectionPosition`, `sectionThickness` | -1, 1 | Section position in cells (-1 = middle of the grid), layers of the slice (1 - 16) |
+| `gridOpacity`, `gridWidth` | 0.3, 1 | Lines along the cell borders on the far walls of the cube, under the 2D game and on the section plane: opacity (0 - 1, 0 = off), width in pixels (0.5 - 4) |
 
 If the game runs slowly with a large grid, lower `renderScale` or turn off `reflections`.
 

@@ -3,6 +3,7 @@
 #include "cell_painter.hpp"
 #include "cell_renderer.hpp"
 #include "gpu_info.hpp"
+#include "grid_lines.hpp"
 #include "intro.hpp"
 #include "lab.hpp"
 #include "post_process.hpp"
@@ -62,7 +63,8 @@ SectionPoint (int axis, float coord, float u, float v)
     }
 }
 
-// Translucent scanner plane with a grid, drawn additively over the cells
+// Translucent scanner plane with a frame, drawn additively over the cells
+// (the cell grid on it comes from GridLines)
 void
 DrawSectionPlane (int axis, float coord)
 {
@@ -84,15 +86,6 @@ DrawSectionPlane (int axis, float coord)
     }
   rlEnd ();
 
-  const Color grid{ 20, 110, 140, 60 };
-  for (int i = 0; i <= 8; i++)
-    {
-      float t = WorldSize * i / 8.0f;
-      DrawLine3D (SectionPoint (axis, coord, t, lo),
-                  SectionPoint (axis, coord, t, hi), grid);
-      DrawLine3D (SectionPoint (axis, coord, lo, t),
-                  SectionPoint (axis, coord, hi, t), grid);
-    }
   const Color border{ 80, 220, 255, 255 };
   Vector3 a = SectionPoint (axis, coord, lo, lo);
   Vector3 b = SectionPoint (axis, coord, hi, lo);
@@ -520,6 +513,11 @@ main (int argc, char **argv)
     }
   CellLights cellLights;
   CellPainter painter;
+  GridLines gridLines;
+  if (!gridLines.Load ("assets/shaders/grid.vs", "assets/shaders/grid.fs"))
+    {
+      TraceLog (LOG_ERROR, "Failed to load the grid shaders");
+    }
 
   CameraController camera;
   camera.Setup (GridCenter, WorldSize);
@@ -943,6 +941,38 @@ main (int argc, char **argv)
       labFrame.targetWidth = post.Width ();
       labFrame.targetHeight = post.Height ();
       lab.Draw (labFrame);
+
+      // Grid of the cell borders, behind the cells: the layer of the 2D game,
+      // or the three walls of the cube on the far side from the camera. A
+      // plane is moved a hair away from the camera, so it stays behind the
+      // faces of the cells lying on it.
+      gridLines.SetStyle (settings.gridOpacity, settings.gridWidth);
+      const int gridCells[3] = { world->Size (), world->Height (),
+                                 world->Size () };
+      const float eye[3] = { shadingEye.x, shadingEye.y, shadingEye.z };
+      const float boxMin[3] = { gridOrigin.x, gridOrigin.y, gridOrigin.z };
+      const float boxSize[3] = { gridExtent.x, gridExtent.y, gridExtent.z };
+      const float gridEpsilon = cellSize * 0.01f;
+      auto behindPlane = [&] (int axis, float coord) {
+        return coord + (eye[axis] > coord ? -gridEpsilon : gridEpsilon);
+      };
+      if (gridLines.Visible ())
+        {
+          for (int axis = 0; axis < 3; axis++)
+            {
+              if (state.planar && axis != 1)
+                continue;
+              const bool eyeAbove
+                  = eye[axis] > boxMin[axis] + boxSize[axis] * 0.5f;
+              // The 2D game: the bottom of the layer, seen from above
+              const float coord = eyeAbove || state.planar
+                                      ? boxMin[axis]
+                                      : boxMin[axis] + boxSize[axis];
+              gridLines.DrawPlane (axis, behindPlane (axis, coord), gridOrigin,
+                                   cellSize, gridCells);
+            }
+        }
+
       if (xrayOn)
         cells.Draw (shadingEye, renderParams);
       if (renderParams.sectionAxis >= 0)
@@ -950,6 +980,13 @@ main (int argc, char **argv)
           if (shown.mode == SectionMode::Slice)
             DrawSectionPlane (shown.axis, renderParams.sectionLow);
           DrawSectionPlane (shown.axis, renderParams.sectionHigh);
+          if (shown.mode == SectionMode::Slice)
+            gridLines.DrawPlane (shown.axis,
+                                 behindPlane (shown.axis, renderParams.sectionLow),
+                                 gridOrigin, cellSize, gridCells);
+          gridLines.DrawPlane (shown.axis,
+                               behindPlane (shown.axis, renderParams.sectionHigh),
+                               gridOrigin, cellSize, gridCells);
         }
       painter.DrawPreview (gridOrigin, cellSize);
       EndMode3D ();
@@ -1173,6 +1210,7 @@ main (int argc, char **argv)
 
   world.reset ();
   viewCube.Unload ();
+  gridLines.Unload ();
   lab.Unload ();
   post.Unload ();
   cells.Unload ();

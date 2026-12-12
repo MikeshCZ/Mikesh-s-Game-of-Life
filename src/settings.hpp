@@ -24,6 +24,8 @@ constexpr SettingRange LabLight{ 0.0f, 4.0f };
 constexpr SettingRange CellGap{ 0.0f, 0.45f };
 constexpr SettingRange MouseSensitivity{ 0.1f, 5.0f };
 constexpr SettingRange Fov{ 30.0f, 110.0f };
+constexpr SettingRange GridOpacity{ 0.0f, 1.0f };
+constexpr SettingRange GridWidth{ 0.5f, 4.0f };
 }
 
 // Start-up settings stored in config.ini ("key: value" per line)
@@ -78,6 +80,8 @@ struct Settings
   int sectionAxis = 0;          // 0 = x, 1 = y, 2 = z
   int sectionPosition = -1;     // cell index, -1 = middle of the grid
   int sectionThickness = 1;     // layers of the slice
+  float gridOpacity = 0.3f;     // lines along the cell borders, 0 = off
+  float gridWidth = 1.0f;       // width of the grid lines in pixels
 
   // Load config.ini (if present), clamp the values and write the file back
   // so newly added keys show up in it

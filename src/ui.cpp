@@ -653,6 +653,8 @@ Ui::ResetTab (UiState &state, Settings &settings, const UiInfo &info,
       actions.sectionChanged = true;
       settings.cellGap = d.cellGap;
       actions.gapChanged = true;
+      settings.gridOpacity = d.gridOpacity;
+      settings.gridWidth = d.gridWidth;
       break;
     default: // GFX
       settings.bloomStrength = d.bloomStrength;
@@ -896,10 +898,10 @@ Ui::DrawViewTab (Layout &l, UiState &state, Settings &settings,
   // Nothing to look into in the 2D game
   if (state.planar)
     GuiDisable ();
-  r = l.Row (24.0f);
-  GuiCheckBox ({ r.x, r.y + 4, 16, 16 }, "X-RAY", &state.xray);
+  // The x-ray switch takes the place of the glow slider's label
+  GuiCheckBox ({ l.x, l.y + 3, 16, 16 }, "X-RAY", &state.xray);
   std::snprintf (text, sizeof (text), "%.2f", settings.xrayStrength);
-  SliderRow (l, "X-RAY GLOW", &settings.xrayStrength, Ranges::Xray, text);
+  SliderRow (l, "", &settings.xrayStrength, Ranges::Xray, text);
 
   Heading (l, "SECTION");
   r = l.Row (24.0f);
@@ -933,7 +935,7 @@ Ui::DrawViewTab (Layout &l, UiState &state, Settings &settings,
     }
   GuiEnable ();
 
-  Heading (l, "CELLS");
+  Heading (l, "CELLS AND GRID");
   std::snprintf (text, sizeof (text), "%.0f %%", settings.cellGap * 100.0f);
   if (SliderRow (l, "GAP", &settings.cellGap, Ranges::CellGap, text))
     {
@@ -941,6 +943,17 @@ Ui::DrawViewTab (Layout &l, UiState &state, Settings &settings,
         settings.cellGap = 0.0f;
       actions.gapChanged = true;
     }
+  // Lines along the cell borders: on the back walls of the cube, under the
+  // 2D game and on the section plane
+  if (settings.gridOpacity < 0.01f)
+    std::snprintf (text, sizeof (text), "OFF");
+  else
+    std::snprintf (text, sizeof (text), "%.0f %%", settings.gridOpacity * 100.0f);
+  if (SliderRow (l, "GRID", &settings.gridOpacity, Ranges::GridOpacity, text)
+      && settings.gridOpacity < 0.01f)
+    settings.gridOpacity = 0.0f;
+  std::snprintf (text, sizeof (text), "%.1f PX", settings.gridWidth);
+  SliderRow (l, "GRID WIDTH", &settings.gridWidth, Ranges::GridWidth, text);
 }
 
 void

@@ -88,6 +88,8 @@ Settings::Validate ()
   clamp (cellGap, Ranges::CellGap);
   clamp (mouseSensitivity, Ranges::MouseSensitivity);
   clamp (fov, Ranges::Fov);
+  clamp (gridOpacity, Ranges::GridOpacity);
+  clamp (gridWidth, Ranges::GridWidth);
   cameraMode = std::clamp (cameraMode, 0, 2);
   cellFilter = std::clamp (cellFilter, 0, 2);
   sectionMode = std::clamp (sectionMode, 0, 2);
@@ -169,6 +171,8 @@ Settings::SaveSettings (const std::string &filename) const
   file << "sectionAxis: " << ChoiceName (sectionAxis, Axes) << "\n";
   file << "sectionPosition: " << sectionPosition << "\n";
   file << "sectionThickness: " << sectionThickness << "\n";
+  file << "gridOpacity: " << gridOpacity << "\n";
+  file << "gridWidth: " << gridWidth << "\n";
 }
 
 bool
@@ -277,6 +281,10 @@ Settings::LoadSettings (const std::string &filename)
             sectionPosition = std::stoi (value);
           else if (key == "sectionThickness")
             sectionThickness = std::stoi (value);
+          else if (key == "gridOpacity")
+            gridOpacity = std::stof (value);
+          else if (key == "gridWidth")
+            gridWidth = std::stof (value);
           // Unknown keys (e.g. from the old 2D version or the removed "msaa")
           // are ignored
         }
