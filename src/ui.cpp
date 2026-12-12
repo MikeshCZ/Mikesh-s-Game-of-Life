@@ -311,7 +311,7 @@ Ui::DrawHud (const UiState &state, const UiInfo &info)
                  "RULE %s  %s   |   GRID %s   |   CAMERA %s%s   |   %s%s   |"
                  "   SECTION %s   |   STEP %.1f MS   |   FACES %s",
                  ruleName.c_str (), rule.ToString ().c_str (), grid,
-                 info.camera->Planar () ? "2D FRONT"
+                 info.camera->Planar () ? "2D TOP"
                  : info.camera->Mode () != ViewMode::Orbit
                      ? (info.camera->Mode () == ViewMode::Fly ? "FLIGHT"
                                                               : "CINEMATIC")

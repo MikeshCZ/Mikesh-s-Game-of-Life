@@ -14,6 +14,9 @@ constexpr double DoubleClickTime = 0.4;    // seconds between the clicks
 constexpr float DoubleClickRadius = 8.0f;  // pixels between the clicks
 // Default orbit distance, relative to the scene size
 constexpr float DefaultDistance = 1.9f;
+// The 2D game: size of the view of the layer from above, relative to the
+// scene size (the layer and its frame with a small margin)
+constexpr float PlanarViewSize = 1.15f;
 
 
 // Does the ray from o along d (t >= 0) pass through the box?
@@ -160,8 +163,15 @@ CameraController::ResetView ()
   pivot = sceneCenter;
   distance = sceneSize * DefaultDistance;
   offsetRight = offsetUp = 0.0f;
-  yaw = planar ? -0.5f * PI : -2.2f; // the 2D game: from the front
-  pitch = planar ? 0.0f : -0.38f;
+  // The 2D game: straight from above, the front at the bottom of the
+  // screen, the layer filling the view
+  yaw = planar ? -0.5f * PI : -2.2f;
+  pitch = planar ? -ViewPitch : -0.38f;
+  if (planar)
+    {
+      pivot = planarCenter;
+      distance = sceneSize; // (the view size is fixed, see OrthoHeight)
+    }
   autoRotate = autoRotate && !planar;
   velocity = { 0, 0, 0 };
   position = Vector3Subtract (pivot, Vector3Scale (Forward (), distance));
@@ -317,6 +327,10 @@ float
 CameraController::OrthoHeight () const
 {
   float wanted = 2.0f * distance * std::tan (0.5f * fovy * DEG2RAD);
+  // The 2D game: the whole layer with its frame, also in narrow (portrait)
+  // windows, whatever the field of view
+  if (planar)
+    wanted = sceneSize * PlanarViewSize * std::max (1.0f, 1.0f / aspect);
   if (!hasHall)
     return wanted;
   // The rays of an orthographic view start on the rectangle around the eye.
@@ -477,6 +491,8 @@ CameraController::UpdateAnimation (float dt)
 void
 CameraController::SetPivot (Vector3 point)
 {
+  if (planar)
+    return;
   if (mode != ViewMode::Orbit)
     SetMode (ViewMode::Orbit);
   animating = false;
@@ -508,9 +524,10 @@ CameraController::SetPivot (Vector3 point)
 }
 
 void
-CameraController::SetPlanar (bool enabled)
+CameraController::SetPlanar (bool enabled, Vector3 center)
 {
   planar = enabled;
+  planarCenter = center;
   looking = false;
   panning = false;
   EnableCursor ();
@@ -543,6 +560,8 @@ CameraController::ViewFrom (Vector3 direction)
 void
 CameraController::FocusCenter ()
 {
+  if (planar)
+    return;
   if (mode != ViewMode::Orbit)
     SetMode (ViewMode::Orbit);
   markerTime = MarkerDuration;
@@ -669,6 +688,14 @@ void
 CameraController::Update (float dt, bool mouseAllowed, bool keyboardAllowed,
                           bool wheelAllowed)
 {
+  // The camera of the 2D game doesn't move at all
+  if (planar)
+    {
+      looking = panning = middleDown = animating = false;
+      pivotClick = false;
+      markerTime = 0.0f;
+      return;
+    }
   // Right mouse button grabs the mouse for looking around / orbiting
   bool shift = IsKeyDown (KEY_LEFT_SHIFT) || IsKeyDown (KEY_RIGHT_SHIFT);
   if (!looking && !panning && mouseAllowed

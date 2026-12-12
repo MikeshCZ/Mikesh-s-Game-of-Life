@@ -126,10 +126,10 @@ CellRenderer::BindRange (const InstanceBuffer &buffer, size_t first)
 }
 
 void
-CellRenderer::SetGrid (int size, int depth, float worldSize, Vector3 origin)
+CellRenderer::SetGrid (int size, int height, float worldSize, Vector3 origin)
 {
   gridSize = size;
-  gridDepth = depth;
+  gridHeight = height;
   cellSize = worldSize / static_cast<float> (size);
   gridOrigin = origin;
 }
@@ -250,8 +250,8 @@ CellRenderer::Draw (Vector3 cameraPosition, const CellRenderParams &params,
   // Faces are grouped by direction. Seen from outside the grid's extent on
   // an axis, only one of the two directions of that axis can face the
   // camera, the other group is skipped entirely (about half of the faces).
-  const float extent[3] = { cellSize * gridSize, cellSize * gridSize,
-                            cellSize * gridDepth };
+  const float extent[3] = { cellSize * gridSize, cellSize * gridHeight,
+                            cellSize * gridSize };
   const float camera[3] = { cameraPosition.x, cameraPosition.y,
                             cameraPosition.z };
   const float low[3] = { gridOrigin.x, gridOrigin.y, gridOrigin.z };

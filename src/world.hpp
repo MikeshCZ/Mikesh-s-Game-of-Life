@@ -29,7 +29,7 @@ struct CellHit
 class World
 {
 public:
-  // layers: 1 = a single plane (the 2D game), anything else = a cube
+  // layers: 1 = a single horizontal plane (the 2D game), else a cube
   World (int size, int layers, const Rule &rule, ThreadPool &pool);
   World (const World &) = delete;
   World &operator= (const World &) = delete;
@@ -54,10 +54,11 @@ public:
   void SetCell (int x, int y, int z, uint8_t state);
   // Apply many edits with a single rebuild of the faces
   void ApplyEdits (const std::vector<CellEdit> &edits);
-  // One z layer of the shown generation (size * size states) / replace a
-  // layer; states that the given number of states doesn't have die
-  std::vector<uint8_t> Layer (int z) const;
-  void SetLayer (int z, const std::vector<uint8_t> &states, int stateCount);
+  // One horizontal (y) layer of the shown generation (size * size states,
+  // index z * size + x) / replace a layer; states that the given number of
+  // states doesn't have die
+  std::vector<uint8_t> Layer (int y) const;
+  void SetLayer (int y, const std::vector<uint8_t> &states, int stateCount);
 
   // --- Reading the shown generation (safe while the next one is computed)
   uint8_t ShownState (int x, int y, int z) const;
@@ -101,7 +102,7 @@ public:
 
   // --- Info ---
   int Size () const { return automaton.Size (); }
-  int Depth () const { return automaton.Depth (); }
+  int Height () const { return automaton.Height (); }
   bool IsPlanar () const { return automaton.IsPlanar (); }
   uint64_t Generation () const { return generation; }
   void ResetGeneration () { generation = 0; }

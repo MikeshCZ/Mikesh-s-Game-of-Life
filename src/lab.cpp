@@ -297,8 +297,9 @@ BuildLab (MeshBuilder &b, MeshBuilder &floor, Vector3 cubeMin, Vector3 cubeExten
         // Glowing line on the outer edge of the vertical beams
         float sx = x > cx ? 1.0f : -1.0f;
         float sz = z > cz ? 1.0f : -1.0f;
-        Beam (b, { x + sx * t, y0 + 1.5f, z + sz * t },
-              { x + sx * t, y1 - 1.5f, z + sz * t }, 0.09f, cyanStrip);
+        if (y1 - y0 > 6.0f)
+          Beam (b, { x + sx * t, y0 + 1.5f, z + sz * t },
+                { x + sx * t, y1 - 1.5f, z + sz * t }, 0.09f, cyanStrip);
       }
   for (float x : { x0, x1 })
     for (float y : { y0, y1 })
@@ -312,18 +313,19 @@ BuildLab (MeshBuilder &b, MeshBuilder &floor, Vector3 cubeMin, Vector3 cubeExten
                   { 0.35f, 0.35f, 0.35f }, beacon);
         }
 
-  // --- A flat panel of cells (the 2D game) gets a dark back plate, so the
-  // wall behind doesn't show through the empty cells
-  if (cubeExtent.z < cubeExtent.x * 0.25f)
+  // --- A flat layer of cells (the 2D game, seen from above) lies on a
+  // dark plate, so the pedestal doesn't show through the empty cells
+  if (cubeExtent.y < cubeExtent.x * 0.25f)
     {
       const float m = 0.3f;
-      b.Box ({ cubeMin.x - m, cubeMin.y - m, cubeMin.z - 0.9f },
-             { cubeMax.x + m, cubeMax.y + m, cubeMin.z - 0.45f },
+      b.Box ({ cubeMin.x - m, cubeMin.y - 0.9f, cubeMin.z - m },
+             { cubeMax.x + m, cubeMin.y - 0.45f, cubeMax.z + m },
              Mat (16, 18, 22, MatBackPlate));
     }
 
-  // --- Overhead rig with downward emitters
-  const float rigY = cubeMax.y + 14.0f;
+  // --- Overhead rig with downward emitters (at the height of the full cube
+  // also in the 2D game, out of the way of the view from above)
+  const float rigY = cubeMin.y + cubeExtent.x + 14.0f;
   const float rig = half + 14.0f;
   Beam (b, { cx - rig, rigY, cz - rig }, { cx + rig, rigY, cz - rig }, 0.8f, darkMetal);
   Beam (b, { cx - rig, rigY, cz + rig }, { cx + rig, rigY, cz + rig }, 0.8f, darkMetal);

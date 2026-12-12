@@ -177,7 +177,7 @@ Press `F1` in the game for this list and `Esc` for the control panel.
 | `Esc` | Control panel |
 | `F10` | Exit |
 
-**2D game.** `2` (or *2D GAME* in the SIM tab of the control panel) squeezes the cube into a single layer of cells: the classic Game of Life, with its own set of rules (Conway's Life by default, HighLife, Day & Night, Seeds, Brian's Brain, ...) and at most 8 neighbours. The camera looks at it from the front in an orthographic view and only pans (right or middle mouse) and zooms; drawing cells works as in 3D. `3` goes back to the cube. Switching keeps the middle layer: the plane goes into the middle of the cube and the other way round. Each mode remembers its own rule (`rule` and `rule2D` in config.ini, `mode2D` for the mode).
+**2D game.** `2` (or *2D GAME* in the SIM tab of the control panel) squeezes the cube into a single horizontal layer of cells lying on the pedestal: the classic Game of Life, with its own set of rules (Conway's Life by default, HighLife, Day & Night, Seeds, Brian's Brain, ...) and at most 8 neighbours. The camera looks straight down at it in an orthographic view and doesn't move; drawing cells works as in 3D. `3` goes back to the cube. Switching keeps the middle horizontal layer: the plane goes into the middle of the cube and the other way round. Each mode remembers its own rule (`rule` and `rule2D` in config.ini, `mode2D` for the mode).
 
 The orthographic view can't be zoomed out so far that it shows anything outside the hall (from high up it looks in through the ceiling).
 

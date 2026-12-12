@@ -29,9 +29,9 @@ public:
   bool Load (const char *vertexShaderPath, const char *fragmentShaderPath);
   void Unload ();
 
-  // Grid of gridSize x gridSize x depth cells; gridSize cells span
+  // Grid of gridSize x height x gridSize cells; gridSize cells span
   // worldSize, the minimum corner is at origin
-  void SetGrid (int gridSize, int depth, float worldSize, Vector3 origin);
+  void SetGrid (int gridSize, int height, float worldSize, Vector3 origin);
   float CellSize () const { return cellSize; }
   Vector3 GridOrigin () const { return gridOrigin; }
   // Colors for the states of the current rule
@@ -73,7 +73,7 @@ private:
   InstanceBuffer lod;
   int lodFactor = 1;
   int gridSize = 1;
-  int gridDepth = 1;
+  int gridHeight = 1;
 
   float cellSize = 1.0f;
   Vector3 gridOrigin{ 0, 0, 0 };

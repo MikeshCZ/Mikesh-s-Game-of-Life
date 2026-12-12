@@ -251,29 +251,30 @@ World::IsInside (int x, int y, int z) const
 }
 
 std::vector<uint8_t>
-World::Layer (int z) const
+World::Layer (int y) const
 {
-  const size_t n = static_cast<size_t> (automaton.Size ());
-  std::vector<uint8_t> layer (n * n, 0);
-  if (z < 0 || z >= automaton.Depth () || shown.empty ())
+  const int n = automaton.Size ();
+  std::vector<uint8_t> layer (static_cast<size_t> (n) * n, 0);
+  if (y < 0 || y >= automaton.Height () || shown.empty ())
     return layer;
-  std::copy (shown.begin () + z * n * n, shown.begin () + (z + 1) * n * n,
-             layer.begin ());
+  for (int z = 0; z < n; z++)
+    for (int x = 0; x < n; x++)
+      layer[static_cast<size_t> (z) * n + x] = ShownState (x, y, z);
   return layer;
 }
 
 void
-World::SetLayer (int z, const std::vector<uint8_t> &states, int stateCount)
+World::SetLayer (int y, const std::vector<uint8_t> &states, int stateCount)
 {
   const int n = automaton.Size ();
-  if (z < 0 || z >= automaton.Depth ()
+  if (y < 0 || y >= automaton.Height ()
       || states.size () != static_cast<size_t> (n) * n)
     return;
   Finish ();
-  for (int y = 0; y < n; y++)
+  for (int z = 0; z < n; z++)
     for (int x = 0; x < n; x++)
       {
-        uint8_t s = states[static_cast<size_t> (y) * n + x];
+        uint8_t s = states[static_cast<size_t> (z) * n + x];
         automaton.Set (x, y, z, s < stateCount ? s : 0);
       }
   Rebuild (PreviousState::Same);
@@ -285,7 +286,8 @@ World::ShownState (int x, int y, int z) const
   if (!IsInside (x, y, z) || shown.empty ())
     return 0;
   const size_t n = static_cast<size_t> (automaton.Size ());
-  return shown[(z * n + y) * n + x];
+  const size_t h = static_cast<size_t> (automaton.Height ());
+  return shown[(z * h + y) * n + x];
 }
 
 bool
@@ -321,7 +323,7 @@ World::Raycast (Vector3 origin, Vector3 direction, float maxDistance,
                 CellHit &hit) const
 {
   const float n = static_cast<float> (automaton.Size ());
-  const float extent[3] = { n, n, static_cast<float> (automaton.Depth ()) };
+  const float extent[3] = { n, static_cast<float> (automaton.Height ()), n };
   const float o[3] = { origin.x, origin.y, origin.z };
   float d[3] = { direction.x, direction.y, direction.z };
   float len = std::sqrt (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
@@ -486,7 +488,7 @@ World::SetViewer (Vector3 p, bool xray)
   // Box of the cells that can be shown (the kept part of a section)
   const float n = static_cast<float> (automaton.Size ());
   float low[3] = { 0.0f, 0.0f, 0.0f };
-  float high[3] = { n, n, static_cast<float> (automaton.Depth ()) };
+  float high[3] = { n, static_cast<float> (automaton.Height ()), n };
   const Section &s = query.section;
   const int axis = std::clamp (s.axis, 0, 2);
   if (s.mode == SectionMode::Cut)

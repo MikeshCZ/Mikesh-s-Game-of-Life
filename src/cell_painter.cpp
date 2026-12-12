@@ -81,8 +81,8 @@ CellPainter::Update (const Camera3D &camera, World &world, Vector3 gridOrigin,
           int planeLayer = n / 2;
           if (world.IsPlanar ())
             {
-              // The 2D game: its only layer
-              targetAxis = 2;
+              // The 2D game: its only (horizontal) layer
+              targetAxis = 1;
               planeLayer = 0;
             }
           else if (section.mode != SectionMode::Off)

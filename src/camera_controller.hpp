@@ -51,10 +51,9 @@ public:
       autoRotate = !autoRotate;
   }
 
-  // The 2D game: the camera looks at the front in an orthographic view and
-  // can't turn (right or middle mouse drag pans, the wheel zooms). Switching
-  // resets the view.
-  void SetPlanar (bool enabled);
+  // The 2D game: the camera looks straight down at the layer (center) in an
+  // orthographic view and doesn't move at all. Switching resets the view.
+  void SetPlanar (bool enabled, Vector3 center = { 0, 0, 0 });
   bool Planar () const { return planar; }
   bool AutoRotate () const { return autoRotate; }
 
@@ -213,6 +212,7 @@ private:
 
   bool orthographic = false;
   bool planar = false;
+  Vector3 planarCenter{ 0, 0, 0 };
   float aspect = 16.0f / 9.0f;
   bool hasHall = false;
   Vector3 hallMin{ 0, 0, 0 };

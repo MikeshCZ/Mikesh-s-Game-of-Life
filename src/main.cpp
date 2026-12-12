@@ -401,18 +401,20 @@ main (int argc, char **argv)
   state.section.position
       = dev.sectionPos >= 0 ? dev.sectionPos : settings.gridSize / 2;
 
-  // Where the cells are: the cube, or in the 2D game a single layer in the
-  // middle of where the cube was (facing the front)
+  // Where the cells are: the cube, or in the 2D game a single horizontal
+  // layer at the bottom of where the cube was, seen from above
   Vector3 gridOrigin = GridOrigin;
   Vector3 gridExtent{ WorldSize, WorldSize, WorldSize };
   auto updateGridBox = [&] (int size) {
     const float cell = WorldSize / static_cast<float> (size);
-    gridOrigin = state.planar
-                     ? Vector3{ GridOrigin.x, GridOrigin.y, -0.5f * cell }
-                     : GridOrigin;
-    gridExtent = { WorldSize, WorldSize, state.planar ? cell : WorldSize };
+    gridOrigin = GridOrigin;
+    gridExtent = { WorldSize, state.planar ? cell : WorldSize, WorldSize };
   };
   updateGridBox (settings.gridSize);
+  // Middle of the cells (where the camera of the 2D game looks)
+  auto planeCenter = [&] () {
+    return Vector3Add (gridOrigin, Vector3Scale (gridExtent, 0.5f));
+  };
   // The section doesn't apply to the 2D game
   auto shownSection = [&] () {
     return state.planar ? Section{} : state.section;
@@ -439,7 +441,7 @@ main (int argc, char **argv)
     state.section.position = std::clamp (state.section.position, 0, size - 1);
     world->SetSection (shownSection ());
     updateGridBox (size);
-    cells.SetGrid (size, world->Depth (), WorldSize, gridOrigin);
+    cells.SetGrid (size, world->Height (), WorldSize, gridOrigin);
     // The frame around the cells follows them
     if (labBuilt)
       lab.SetCube (gridOrigin, gridExtent, settings.labLightStrength);
@@ -492,7 +494,7 @@ main (int argc, char **argv)
   camera.SetHall (lab.HallMin (), lab.HallMax ());
   camera.SetOrbitSphere (lab.SphereCenter (), lab.SphereRadius ());
   if (state.planar)
-    camera.SetPlanar (true);
+    camera.SetPlanar (true, planeCenter ());
   camera.Zoom (dev.zoom);
   if (dev.yaw < 999.0f || dev.pitch < 999.0f)
     camera.SetAngles (dev.yaw < 999.0f ? dev.yaw : -2.2f,
@@ -1002,9 +1004,9 @@ main (int argc, char **argv)
         }
       if (actions.setPlanar >= 0 && (actions.setPlanar == 1) != state.planar)
         {
-          // Keep the middle layer: 3D -> 2D takes it out of the cube, 2D ->
-          // 3D puts the plane into the middle of the cube
-          const std::vector<uint8_t> layer = world->Layer (world->Depth () / 2);
+          // Keep the middle horizontal layer: 3D -> 2D takes it out of the
+          // cube, 2D -> 3D puts the plane into the middle of the cube
+          const std::vector<uint8_t> layer = world->Layer (world->Height () / 2);
           const bool running = world->IsRunning ();
           const int size = world->Size ();
           state.planar = actions.setPlanar == 1;
@@ -1017,7 +1019,7 @@ main (int argc, char **argv)
                            state.rule.states);
           if (running)
             world->Start ();
-          camera.SetPlanar (state.planar);
+          camera.SetPlanar (state.planar, planeCenter ());
           state.message = state.planar ? "2D GAME" : "3D CUBE";
           state.messageTime = 2.0f;
         }
@@ -1029,6 +1031,8 @@ main (int argc, char **argv)
         {
           createWorld (state.gridSize);
           randomize ();
+          if (state.planar)
+            camera.SetPlanar (true, planeCenter ()); // the layer moved a bit
         }
       if (actions.randomize)
         randomize ();
