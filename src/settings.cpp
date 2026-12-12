@@ -1,160 +1,166 @@
 #include "settings.hpp"
+#include "automaton.hpp"
+#include "rules.hpp"
+#include <algorithm>
+#include <fstream>
+#include <iostream>
+
+namespace
+{
+const char *ConfigFile = "config.ini";
+
+std::string
+Trim (const std::string &s)
+{
+  size_t first = s.find_first_not_of (" \t\r\n");
+  if (first == std::string::npos)
+    return "";
+  size_t last = s.find_last_not_of (" \t\r\n");
+  return s.substr (first, last - first + 1);
+}
+
+bool
+ToBool (const std::string &value)
+{
+  return value == "true" || value == "1" || value == "yes" || value == "on";
+}
+}
 
 void
 Settings::Startup ()
 {
-  if (!LoadSettings ("config.ini"))
+  if (!LoadSettings (ConfigFile))
     {
-      SaveSettings ("config.ini");
-      cerr << "Using default " << endl;
+      std::cerr << "Using default settings" << std::endl;
+    }
+  Validate ();
+  SaveSettings (ConfigFile);
+}
+
+void
+Settings::Validate ()
+{
+  width = std::clamp (width, 640, 7680);
+  height = std::clamp (height, 360, 4320);
+  fps = std::clamp (fps, 0, 1000);
+  gridSize = std::clamp (gridSize, Automaton::MinSize, Automaton::MaxSize);
+  simSpeed = std::clamp (simSpeed, 0.0f, 240.0f);
+  randomCore = std::clamp (randomCore, 0.02f, 1.0f);
+  randomDensity = std::clamp (randomDensity, 0.0f, 1.0f);
+  cellGap = std::clamp (cellGap, 0.0f, 0.45f);
+  mouseSensitivity = std::clamp (mouseSensitivity, 0.05f, 10.0f);
+
+  Rule parsed;
+  if (!Rule::Parse (rule, parsed))
+    {
+      std::cerr << "Invalid rule '" << rule << "' in " << ConfigFile
+                << ", using the default" << std::endl;
+      rule = Settings{}.rule;
     }
 }
 
 void
-Settings::SaveSettings (const string &filename)
+Settings::SaveSettings (const std::string &filename) const
 {
-  ofstream file (filename);
-  if (file.is_open ())
+  std::ofstream file (filename);
+  if (!file.is_open ())
     {
-      file << "width: " << width << endl;
-      file << "height: " << height << endl;
-      file << "fps: " << fps << endl;
-      file << "fullscreen: " << (fullscreen ? "true" : "false") << endl;
-      file << "music: " << (music ? "true" : "false") << endl;
-      file << "playIntro: " << (playIntro ? "true" : "false") << endl;
-      file << "size: " << size << endl;
-      file << "edgeWidth: " << edgeWidth << endl;
-      file << "randomColors: " << (randomColors ? "true" : "false") << endl;
-      file << "randomSize: " << randomSize << endl;
-      file << "liveColorR: " << liveColorR << endl;
-      file << "liveColorG: " << liveColorG << endl;
-      file << "liveColorB: " << liveColorB << endl;
-      file << "liveColorA: " << liveColorA << endl;
-      file << "deadColorR: " << deadColorR << endl;
-      file << "deadColorG: " << deadColorG << endl;
-      file << "deadColorB: " << deadColorB << endl;
-      file << "deadColorA: " << deadColorA << endl;
-      file << "edgeColorR: " << edgeColorR << endl;
-      file << "edgeColorG: " << edgeColorG << endl;
-      file << "edgeColorB: " << edgeColorB << endl;
-      file.close ();
+      std::cerr << "Unable to open file for writing: " << filename
+                << std::endl;
+      return;
     }
-  else
-    {
-      cerr << "Unable to open file for writing: " << filename << endl;
-    }
+  auto b = [] (bool v) { return v ? "true" : "false"; };
+
+  file << "# Mikesh's Game of Life 3D\n";
+  file << "\n# Window\n";
+  file << "width: " << width << "\n";
+  file << "height: " << height << "\n";
+  file << "fps: " << fps << "\n";
+  file << "vsync: " << b (vsync) << "\n";
+  file << "fullscreen: " << b (fullscreen) << "\n";
+  file << "msaa: " << b (msaa) << "\n";
+  file << "music: " << b (music) << "\n";
+  file << "playIntro: " << b (playIntro) << "\n";
+  file << "\n# Simulation\n";
+  file << "gridSize: " << gridSize << "\n";
+  file << "rule: " << rule << "\n";
+  file << "wrapEdges: " << b (wrapEdges) << "\n";
+  file << "simSpeed: " << simSpeed << "\n";
+  file << "randomCore: " << randomCore << "\n";
+  file << "randomDensity: " << randomDensity << "\n";
+  file << "\n# Look and controls\n";
+  file << "cellGap: " << cellGap << "\n";
+  file << "mouseSensitivity: " << mouseSensitivity << "\n";
+  file << "invertMouseY: " << b (invertMouseY) << "\n";
 }
 
 bool
-Settings::LoadSettings (const string &filename)
+Settings::LoadSettings (const std::string &filename)
 {
-  ifstream file (filename);
-  if (file.is_open ())
+  std::ifstream file (filename);
+  if (!file.is_open ())
     {
-      string line;
-      while (getline (file, line))
-        {
-          istringstream iss (line);
-          string key;
-          if (getline (iss, key, ':'))
-            {
-              string value;
-              if (getline (iss, value))
-                {
-                  value.erase (0, value.find_first_not_of (" \t"));
-                  if (key == "width")
-                    {
-                      width = stoi (value);
-                    }
-                  else if (key == "height")
-                    {
-                      height = stoi (value);
-                    }
-                  else if (key == "fps")
-                    {
-                      fps = stoi (value);
-                    }
-                  else if (key == "fullscreen")
-                    {
-                      fullscreen = (value == "true");
-                    }
-                  else if (key == "music")
-                    {
-                      music = (value == "true");
-                    }
-                  else if (key == "playIntro")
-                    {
-                      playIntro = (value == "true");
-                    }
-                  else if (key == "size")
-                    {
-                      size = stoi (value);
-                    }
-                  else if (key == "edgeWidth")
-                    {
-                      edgeWidth = stoi (value);
-                    }
-                  else if (key == "randomColors")
-                    {
-                      randomColors = (value == "true");
-                    }
-                  else if (key == "randomSize")
-                    {
-                      randomSize = stoi (value);
-                    }
-                  else if (key == "liveColorR")
-                    {
-                      liveColorR = stoi (value);
-                    }
-                  else if (key == "liveColorG")
-                    {
-                      liveColorG = stoi (value);
-                    }
-                  else if (key == "liveColorB")
-                    {
-                      liveColorB = stoi (value);
-                    }
-                  else if (key == "liveColorA")
-                    {
-                      liveColorA = stoi (value);
-                    }
-                  else if (key == "deadColorR")
-                    {
-                      deadColorR = stoi (value);
-                    }
-                  else if (key == "deadColorG")
-                    {
-                      deadColorG = stoi (value);
-                    }
-                  else if (key == "deadColorB")
-                    {
-                      deadColorB = stoi (value);
-                    }
-                  else if (key == "deadColorA")
-                    {
-                      deadColorA = stoi (value);
-                    }
-                  else if (key == "edgeColorR")
-                    {
-                      edgeColorR = stoi (value);
-                    }
-                  else if (key == "edgeColorG")
-                    {
-                      edgeColorG = stoi (value);
-                    }
-                  else if (key == "edgeColorB")
-                    {
-                      edgeColorB = stoi (value);
-                    }
-                }
-            }
-        }
-      file.close ();
-      return true;
-    }
-  else
-    {
-      cerr << "Unable to open file for reading: " << filename << endl;
+      std::cerr << "Unable to open file for reading: " << filename
+                << std::endl;
       return false;
     }
+
+  std::string line;
+  while (std::getline (file, line))
+    {
+      line = Trim (line);
+      if (line.empty () || line[0] == '#' || line[0] == ';')
+        continue;
+
+      size_t colon = line.find (':');
+      if (colon == std::string::npos)
+        continue;
+      std::string key = Trim (line.substr (0, colon));
+      std::string value = Trim (line.substr (colon + 1));
+
+      try
+        {
+          if (key == "width")
+            width = std::stoi (value);
+          else if (key == "height")
+            height = std::stoi (value);
+          else if (key == "fps")
+            fps = std::stoi (value);
+          else if (key == "vsync")
+            vsync = ToBool (value);
+          else if (key == "fullscreen")
+            fullscreen = ToBool (value);
+          else if (key == "msaa")
+            msaa = ToBool (value);
+          else if (key == "music")
+            music = ToBool (value);
+          else if (key == "playIntro")
+            playIntro = ToBool (value);
+          else if (key == "gridSize")
+            gridSize = std::stoi (value);
+          else if (key == "rule")
+            rule = value;
+          else if (key == "wrapEdges")
+            wrapEdges = ToBool (value);
+          else if (key == "simSpeed")
+            simSpeed = std::stof (value);
+          else if (key == "randomCore")
+            randomCore = std::stof (value);
+          else if (key == "randomDensity")
+            randomDensity = std::stof (value);
+          else if (key == "cellGap")
+            cellGap = std::stof (value);
+          else if (key == "mouseSensitivity")
+            mouseSensitivity = std::stof (value);
+          else if (key == "invertMouseY")
+            invertMouseY = ToBool (value);
+          // Unknown keys (e.g. from the old 2D version) are ignored
+        }
+      catch (...)
+        {
+          std::cerr << "Invalid value for '" << key << "' in " << filename
+                    << std::endl;
+        }
+    }
+  return true;
 }

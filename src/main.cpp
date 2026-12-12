@@ -1,321 +1,448 @@
-﻿#include "intro.hpp"
+﻿#include "camera_controller.hpp"
+#include "cell_renderer.hpp"
+#include "intro.hpp"
+#include "rules.hpp"
 #include "settings.hpp"
-#include "simulation.hpp"
+#include "thread_pool.hpp"
+#include "world.hpp"
 #include <algorithm>
-#include <fstream>
-#include <iostream>
+#include <cmath>
+#include <cstdio>
 #include <raylib.h>
+#include <raymath.h>
+#include <rlgl.h>
 #include <string>
 
-#define RAYGUI_IMPLEMENTATION
 #include "../ext/raygui-4.0/src/raygui.h"
 
-using namespace std;
+namespace
+{
+// --------------------------------------------------------------------------
+// Scene layout (world units)
+// --------------------------------------------------------------------------
+constexpr float WorldSize = 40.0f; // edge of the cell cube
+constexpr float FloorGap = 4.0f;   // cube bottom above the floor
+const Vector3 GridOrigin{ -WorldSize / 2, FloorGap, -WorldSize / 2 };
+const Vector3 GridCenter{ 0.0f, FloorGap + WorldSize / 2, 0.0f };
+const Color Background{ 8, 10, 16, 255 };
+
+const char *GameName = "Mikesh's Game of Life 3D";
+
+// Simulation speeds selectable with the up / down keys (0 = max)
+const float SpeedSteps[] = { 0.5f, 1, 2, 3, 5, 8, 10, 15, 20, 30, 45, 60, 0 };
+constexpr int SpeedStepCount = sizeof (SpeedSteps) / sizeof (SpeedSteps[0]);
+
+const char *HelpText = "[F1] - Show / close this help\n"
+                       "[F10] - Exit the game\n"
+                       "\n"
+                       "SIMULATION\n"
+                       "[Space] - Start / stop\n"
+                       "[N] - One generation (when paused)\n"
+                       "[Enter] - Random fill / clear\n"
+                       "[Up] [Down] - Simulation speed\n"
+                       "[ [ ] or [ ] ] - Previous / next rule preset\n"
+                       "[Tab] - Show all / alive / dying cells\n"
+                       "\n"
+                       "CAMERA\n"
+                       "[V] - Switch orbit / free flight\n"
+                       "[Right mouse] - Look around / rotate\n"
+                       "[Middle mouse] - Pan (orbit)\n"
+                       "[Wheel] - Zoom / flight speed\n"
+                       "[W A S D] - Fly, [E] [Q] up / down\n"
+                       "[Shift] / [Ctrl] - Faster / slower\n"
+                       "[O] - Auto rotation (orbit)\n"
+                       "[H] - Reset camera\n"
+                       "\n"
+                       "LOOK\n"
+                       "[Left] [Right] - Gap between cells\n"
+                       "[F] - Fullscreen\n"
+                       "[M] - Music on / off";
+
+// "1234567" -> "1 234 567"
+std::string
+FormatCount (size_t value)
+{
+  std::string digits = std::to_string (value);
+  std::string out;
+  int counter = 0;
+  for (int i = static_cast<int> (digits.size ()) - 1; i >= 0; i--)
+    {
+      out.insert (out.begin (), digits[i]);
+      if (++counter % 3 == 0 && i > 0)
+        out.insert (out.begin (), ' ');
+    }
+  return out;
+}
+
+std::string
+FormatSpeed (float speed)
+{
+  if (speed <= 0.0f)
+    return "max";
+  char buffer[32];
+  std::snprintf (buffer, sizeof (buffer), speed < 1.0f ? "%.1f" : "%.0f",
+                 speed);
+  return std::string (buffer) + " gen/s";
+}
 
 int
-main ()
+ClosestSpeedStep (float speed)
 {
+  int best = 0;
+  for (int i = 0; i < SpeedStepCount; i++)
+    {
+      if (std::fabs (SpeedSteps[i] - speed)
+          < std::fabs (SpeedSteps[best] - speed))
+        best = i;
+    }
+  return best;
+}
+
+std::string
+RuleLabel (const Rule &rule)
+{
+  if (rule.name.empty ())
+    return rule.ToString ();
+  return rule.name + " (" + rule.ToString () + ")";
+}
+
+const char *
+FilterLabel (CellFilter filter)
+{
+  switch (filter)
+    {
+    case CellFilter::AliveOnly:
+      return "alive only";
+    case CellFilter::DyingOnly:
+      return "dying only";
+    default:
+      return "all cells";
+    }
+}
+
+// Temporary environment until the laboratory arrives: dark floor with a grid
+// and a frame around the cell cube
+void
+DrawEnvironment ()
+{
+  DrawPlane ({ 0.0f, -0.01f, 0.0f }, { 600.0f, 600.0f }, { 12, 15, 22, 255 });
+
+  const float spacing = WorldSize / 8.0f;
+  const int lines = 24;
+  for (int i = -lines; i <= lines; i++)
+    {
+      float d = i * spacing;
+      float fade = 1.0f - std::fabs (static_cast<float> (i)) / (lines + 1);
+      Color c = { 30, 90, 110, static_cast<unsigned char> (110 * fade) };
+      float extent = lines * spacing;
+      DrawLine3D ({ d, 0.0f, -extent }, { d, 0.0f, extent }, c);
+      DrawLine3D ({ -extent, 0.0f, d }, { extent, 0.0f, d }, c);
+    }
+
+  DrawCubeWiresV (GridCenter, { WorldSize, WorldSize, WorldSize },
+                  { 40, 140, 170, 160 });
+}
+
+// Developer options from the command line, mainly for automated screenshots
+struct DevOptions
+{
+  std::string screenshot; // save a screenshot to this file and quit
+  float delay = 4.0f;     // seconds before the screenshot
+  bool noIntro = false;
+  bool mute = false;
+  int preset = -1;
+  int size = 0;
+  float gap = -1.0f;
+  bool fly = false;
+  float zoom = 1.0f;
+  bool showHelp = false;
+};
+
+DevOptions
+ParseArguments (int argc, char **argv)
+{
+  DevOptions o;
+  for (int i = 1; i < argc; i++)
+    {
+      std::string arg = argv[i];
+      bool hasValue = i + 1 < argc;
+      if (arg == "--screenshot" && hasValue)
+        o.screenshot = argv[++i];
+      else if (arg == "--delay" && hasValue)
+        o.delay = static_cast<float> (std::atof (argv[++i]));
+      else if (arg == "--preset" && hasValue)
+        o.preset = std::atoi (argv[++i]);
+      else if (arg == "--size" && hasValue)
+        o.size = std::atoi (argv[++i]);
+      else if (arg == "--gap" && hasValue)
+        o.gap = static_cast<float> (std::atof (argv[++i]));
+      else if (arg == "--no-intro")
+        o.noIntro = true;
+      else if (arg == "--mute")
+        o.mute = true;
+      else if (arg == "--fly")
+        o.fly = true;
+      else if (arg == "--show-help")
+        o.showHelp = true;
+      else if (arg == "--zoom" && hasValue)
+        o.zoom = static_cast<float> (std::atof (argv[++i]));
+    }
+  return o;
+}
+}
+
+int
+main (int argc, char **argv)
+{
+  DevOptions dev = ParseArguments (argc, argv);
+
+  // Run from the executable's folder so audio, shaders and config.ini are
+  // found no matter where the game was started from
+  ChangeDirectory (GetApplicationDirectory ());
+
   // ####################
   // # READ CONFIG FILE #
   // ####################
 
-  // Read the configuration file with settings
-  // Set up default value
-  Settings settings
-      = { 1280, 720, 60,  false, true, true, 5,   1,  true, 10, 0,
-          170,  170, 255, 140,   100,  80,   130, 60, 60,   60 };
-
-  // Startup will check if the settings file exist, if not create new one with
-  // default values
+  Settings settings;
   settings.Startup ();
+
+  // Command line overrides (not saved to config.ini)
+  if (dev.noIntro || !dev.screenshot.empty ())
+    settings.playIntro = false;
+  if (dev.mute || !dev.screenshot.empty ())
+    settings.music = false;
+  if (dev.size > 0)
+    settings.gridSize = std::clamp (dev.size, Automaton::MinSize,
+                                    Automaton::MaxSize);
+  if (dev.gap >= 0.0f)
+    settings.cellGap = std::clamp (dev.gap, 0.0f, 0.45f);
 
   // ##################
   // # INICIALIZATION #
   // ##################
 
-  // ---------
-  // Constants
-  // ---------
+  unsigned int flags = FLAG_WINDOW_RESIZABLE | FLAG_WINDOW_HIGHDPI;
+  if (settings.msaa)
+    flags |= FLAG_MSAA_4X_HINT;
+  if (settings.vsync)
+    flags |= FLAG_VSYNC_HINT;
+  SetConfigFlags (flags);
 
-  const int WINDOW_WIDTH = settings.width;    // Main window width
-  const int WINDOW_HEIGHT = settings.height;  // Main window height
-  const int GRID_WIDTH = WINDOW_WIDTH;        // Grid width
-  const int GRID_HEIGHT = WINDOW_HEIGHT - 30; // Grid height
-  const int CELL_SIZE = settings.size;        // One cell size
-  const Color EDGE = { // Read edge color from the config
-                       static_cast<unsigned char> (settings.edgeColorR),
-                       static_cast<unsigned char> (settings.edgeColorG),
-                       static_cast<unsigned char> (settings.edgeColorB)
-  };
-  const string GAME_NAME = "Mikesh's Game of Life"; // Game name in the title
-  const string HYPEN = " | "; // Hypen for the text in the top bar
-  const char *windowTitle = GAME_NAME.c_str (); // Window title
-  const char *helpText =                        // Text for the F1 Help window
-      "[F1] - Show/Close this help\n\n"
-      "[Left Click] - Add cell state (alive).\n"
-      "[Right Click] - Remove cell state (dead).\n\n"
-      "[Space] - Start/stop the simulation.\n"
-      "[ENTER] - Clear / Reset the board.\n\n"
-      "[Key up] - Increase the simulation speed.\n"
-      "[Key down] - Decrease the simulation speed.\n"
-      "[Key left] - Increase cell edges.\n"
-      "[Key right] - Decrease cell edges.\n\n"
-      "[S] - Only one generation (when game is paused).\n"
-      "[F] - Toggle fullscreen ON/OFF.\n"
-      "[C] - Turn on/off random colors.\n"
-      "[M] - Music on/off.\n\n"
-      "[F10] - Exit the game.";
-
-  // -------------
-  // Set variables
-  // -------------
-
-  int fps = settings.fps; // Target FPS of the app
-  fps = clamp (fps, 1, 999);
-
-  int edgeWidth = settings.edgeWidth; // Width of the cell edges
-  edgeWidth = clamp (edgeWidth, 0, CELL_SIZE - 1);
-
-  bool randomColors = settings.randomColors; // Random colors feature
-  bool fullscreen = settings.fullscreen;     // Fullscreen
-  bool state{};                              // State of the cell (live/dead)
-  bool IsMenuActive = false;                 // Show help window
-  Vector2
-      mousePosition{};   // Reading actual position of the mouse in the window
-  Vector4 menuWindow = { // Menu window parameter x, y, width, height
-                         static_cast<float> (WINDOW_WIDTH / 2 - 150),
-                         static_cast<float> (WINDOW_HEIGHT / 2 - 200),
-                         static_cast<float> (300), static_cast<float> (400)
-  };
-  Vector2 panOffset{};   // Ofset of the mouse when dragging the main window
-  bool dragMenu = false; // Dragging the menu window
-  bool oneStep = false;  // oneStep mode
-
-  // ----------------
-  // Init Main window
-  // ----------------
-
-  InitWindow (WINDOW_WIDTH, WINDOW_HEIGHT, windowTitle);
-  if (fullscreen)
+  InitWindow (settings.width, settings.height, GameName);
+  if (settings.fullscreen)
     {
-      ToggleFullscreen ();
+      ToggleBorderlessWindowed ();
     }
-  SetTargetFPS (fps);
+  SetTargetFPS (settings.fps);
   SetExitKey (KEY_F10);
 
-  Intro intro{};                       // Raylib Intro screen
-  bool playIntro = settings.playIntro; // Play raylib intro
-
-  InitAudioDevice ();              // Inicialization of background music
-  bool playMusic = settings.music; // Play background music
-
-  Music music = LoadMusicStream ("audio/music.ogg"); // Music stream
-  SetMusicVolume (music, 1.0f);                      // Set volume
-  PlayMusicStream (music);                           // Play music stream
-
-  // ----------------------------
-  // Create and set up simulation
-  // ----------------------------
-
-  Simulation simulation (GRID_WIDTH, GRID_HEIGHT,
-                         CELL_SIZE); // Main simulation class
-  simulation.SetEdges (edgeWidth);   // Set up edge width
-
-  // Set up colors from INI file
-  simulation.SetColor (true, settings.liveColorR, settings.liveColorG,
-                       settings.liveColorB, settings.liveColorA);
-
-  simulation.SetColor (false, settings.deadColorR, settings.deadColorG,
-                       settings.deadColorB, settings.deadColorA);
-
-  // randomColors from INI file
-  if (randomColors != simulation.IsRandomColors ())
+  // ---------- Audio ----------
+  InitAudioDevice ();
+  bool playMusic = settings.music;
+  Music music = LoadMusicStream ("audio/music.ogg");
+  bool musicLoaded = IsMusicValid (music);
+  if (musicLoaded)
     {
-      simulation.ToggleRandomColors ();
+      SetMusicVolume (music, 1.0f);
+      PlayMusicStream (music);
     }
-  simulation.SetRandomSize (settings.randomSize);
 
-  // -------------
-  // Play Intro
-  // -------------
+  // ---------- Simulation ----------
+  ThreadPool pool;
+  Rule rule;
+  Rule::Parse (settings.rule, rule); // validated in Settings::Startup
+  int presetIndex = FindPreset (rule);
+  if (dev.preset >= 0 && dev.preset < static_cast<int> (RulePresets ().size ()))
+    presetIndex = dev.preset;
+  if (presetIndex >= 0)
+    rule = RulePresets ()[presetIndex];
 
-  if (playIntro)
+  // Random fill: the preset's recommended one, or the config values
+  auto randomize = [&settings] (World &w) {
+    const Rule &r = w.GetRule ();
+    bool own = r.seedCore > 0.0f;
+    w.Randomize (own ? r.seedCore : settings.randomCore,
+                 own ? r.seedDensity : settings.randomDensity);
+    w.Start ();
+  };
+
+  World world (settings.gridSize, rule, pool);
+  world.SetWrapEdges (settings.wrapEdges);
+  int speedStep = ClosestSpeedStep (settings.simSpeed);
+  world.SetSpeed (SpeedSteps[speedStep]);
+  randomize (world);
+
+  // ---------- Rendering ----------
+  CellRenderer cells;
+  if (!cells.Load ("shaders/cells.vs", "shaders/cells.fs"))
     {
-      SetTargetFPS (60); // Set FPS to 60 to have same lenght of the video
+      TraceLog (LOG_ERROR, "Failed to load the cell shaders");
+    }
+  cells.SetGrid (world.Size (), WorldSize, GridOrigin);
+  cells.SetPalette (rule.states);
 
-      while (WindowShouldClose () == false && playIntro)
+  CellRenderParams renderParams;
+  float cellGap = settings.cellGap;
+  world.SetAllFaces (cellGap > 0.001f);
+
+  CameraController camera;
+  camera.Setup (GridCenter, WorldSize);
+  camera.SetMouseSensitivity (settings.mouseSensitivity);
+  camera.SetInvertY (settings.invertMouseY);
+  camera.Zoom (dev.zoom);
+  if (dev.fly)
+    camera.SetMode (ViewMode::Fly);
+  float elapsed = 0.0f;
+
+  // ---------- Help window ----------
+  bool helpOpen = dev.showHelp;
+  Rectangle helpWindow{ 40, 60, 440, 640 };
+  bool dragHelp = false;
+  Vector2 dragOffset{};
+
+  // ---------- Intro ----------
+  if (settings.playIntro)
+    {
+      Intro intro{};
+      SetTargetFPS (60); // the intro animation is frame based
+      while (!WindowShouldClose () && !intro.IsIntroFininsh ())
         {
-          if (playMusic)
-            {
-              UpdateMusicStream (music);
-            }
-
-          if (!intro.IsIntroFininsh ())
-            {
-              BeginDrawing ();
-              ClearBackground (RAYWHITE);
-              intro.UpdateLogoScreen ();
-              intro.DrawLogoScreen ();
-              EndDrawing ();
-            }
-          else // Intro is finish
-            {
-              SetTargetFPS (fps); // set back the FPS to config value
-              break;
-            }
+          if (musicLoaded && playMusic)
+            UpdateMusicStream (music);
+          BeginDrawing ();
+          ClearBackground (RAYWHITE);
+          intro.UpdateLogoScreen ();
+          intro.DrawLogoScreen ();
+          EndDrawing ();
         }
+      SetTargetFPS (settings.fps);
+    }
+  if (musicLoaded && !playMusic)
+    {
+      PauseMusicStream (music);
     }
 
   // #############
   // # MAIN LOOP #
   // #############
 
-  while (WindowShouldClose () == false)
+  while (!WindowShouldClose ())
     {
-      if (playMusic)
-        {
-          UpdateMusicStream (music);
-        }
+      float dt = std::min (GetFrameTime (), 0.1f);
+      elapsed += dt;
+      if (musicLoaded && playMusic)
+        UpdateMusicStream (music);
 
       // -----------------
       // 1. Event handling
       // -----------------
 
-      mousePosition = GetMousePosition ();
+      Vector2 mouse = GetMousePosition ();
+      bool overHelp = helpOpen && CheckCollisionPointRec (mouse, helpWindow);
 
-      //  Mouse click when menu is not active
-      if ((IsMouseButtonDown (MOUSE_BUTTON_LEFT)
-           || IsMouseButtonDown (MOUSE_BUTTON_RIGHT))
-          && !IsMenuActive)
+      // Drag the help window by its title bar
+      if (helpOpen && !dragHelp && IsMouseButtonPressed (MOUSE_BUTTON_LEFT)
+          && CheckCollisionPointRec (mouse, { helpWindow.x, helpWindow.y,
+                                              helpWindow.width - 24, 24 }))
         {
-          if (IsMouseButtonDown (MOUSE_BUTTON_LEFT))
-            {
-              state = true;
-            }
-          else if (IsMouseButtonDown (MOUSE_BUTTON_RIGHT))
-            {
-              state = false;
-            }
-
-          int row = (mousePosition.y - 30)
-                    / CELL_SIZE; // minus top bar width 30 px
-          int column = mousePosition.x / CELL_SIZE;
-          simulation.ToggleCell (row, column, state);
+          dragHelp = true;
+          dragOffset = { mouse.x - helpWindow.x, mouse.y - helpWindow.y };
         }
-      // Left mouse click when menu is open
-      else if (IsMouseButtonDown (MOUSE_BUTTON_LEFT) && !dragMenu
-               && IsMenuActive)
+      if (dragHelp)
         {
-          if (CheckCollisionPointRec (
-                  mousePosition,
-                  { menuWindow.x, menuWindow.y, menuWindow.z - 20, 20 }))
-            {
-              dragMenu = true;
-              panOffset = { (mousePosition.x - menuWindow.x),
-                            (mousePosition.y - menuWindow.y) };
-            }
-        }
-      // drag menu window
-      if (dragMenu)
-        {
-          menuWindow.x = (mousePosition.x - panOffset.x);
-          menuWindow.y = (mousePosition.y - panOffset.y);
-
-          if (IsMouseButtonReleased (MOUSE_BUTTON_LEFT))
-            dragMenu = false;
+          helpWindow.x = mouse.x - dragOffset.x;
+          helpWindow.y = mouse.y - dragOffset.y;
+          if (!IsMouseButtonDown (MOUSE_BUTTON_LEFT))
+            dragHelp = false;
         }
 
-      // Start/Stop with SPACE KEY
       if (IsKeyPressed (KEY_SPACE))
         {
-          if (simulation.IsRunning ())
+          world.IsRunning () ? world.Stop () : world.Start ();
+        }
+      if (IsKeyPressed (KEY_N))
+        {
+          world.StepOnce ();
+        }
+      if (IsKeyPressed (KEY_ENTER) || IsKeyPressed (KEY_KP_ENTER))
+        {
+          // Same behaviour as the 2D version: empty -> random and run,
+          // running -> new random state, paused -> clear
+          if (world.IsEmpty () || world.IsRunning ())
             {
-              simulation.Stop ();
+              randomize (world);
             }
           else
             {
-              simulation.Start ();
+              world.Clear ();
             }
         }
-      // Speed up
-      else if (IsKeyDown (KEY_UP))
+      if (IsKeyPressed (KEY_UP) || IsKeyPressedRepeat (KEY_UP))
         {
-          fps += 1;
-          fps = (fps > 999) ? 999 : fps;
-          SetTargetFPS (fps);
+          speedStep = std::min (speedStep + 1, SpeedStepCount - 1);
+          world.SetSpeed (SpeedSteps[speedStep]);
         }
-      // Speed down
-      else if (IsKeyDown (KEY_DOWN))
+      if (IsKeyPressed (KEY_DOWN) || IsKeyPressedRepeat (KEY_DOWN))
         {
-          fps -= 1;
-          fps = (fps < 1) ? 1 : fps;
-          SetTargetFPS (fps);
+          speedStep = std::max (speedStep - 1, 0);
+          world.SetSpeed (SpeedSteps[speedStep]);
         }
-      // Edges up
-      else if (IsKeyPressed (KEY_RIGHT))
+      if (IsKeyPressed (KEY_RIGHT) || IsKeyPressedRepeat (KEY_RIGHT))
         {
-          edgeWidth = simulation.GetEdges ();
-          edgeWidth += 1;
-          edgeWidth = (edgeWidth > CELL_SIZE - 1) ? CELL_SIZE - 1 : edgeWidth;
-          simulation.SetEdges (edgeWidth);
+          cellGap = std::min (cellGap + 0.05f, 0.45f);
+          world.SetAllFaces (cellGap > 0.001f);
         }
-      // Edges down
-      else if (IsKeyPressed (KEY_LEFT))
+      if (IsKeyPressed (KEY_LEFT) || IsKeyPressedRepeat (KEY_LEFT))
         {
-          edgeWidth = simulation.GetEdges ();
-          edgeWidth -= 1;
-          edgeWidth = (edgeWidth < 0) ? 0 : edgeWidth;
-          simulation.SetEdges (edgeWidth);
+          cellGap = std::max (cellGap - 0.05f, 0.0f);
+          if (cellGap < 0.001f)
+            cellGap = 0.0f;
+          world.SetAllFaces (cellGap > 0.001f);
         }
-      // Clear/Create Grid
-      else if (IsKeyPressed (KEY_ENTER))
+      if (IsKeyPressed (KEY_LEFT_BRACKET) || IsKeyPressed (KEY_RIGHT_BRACKET))
         {
-          if (simulation.IsClear ())
-            {
-              simulation.CreateRandomState ();
-              simulation.ResetGeneration ();
-              simulation.Start ();
-            }
+          const auto &presets = RulePresets ();
+          int count = static_cast<int> (presets.size ());
+          int step = IsKeyPressed (KEY_RIGHT_BRACKET) ? 1 : -1;
+          if (presetIndex < 0)
+            presetIndex = step > 0 ? 0 : count - 1;
           else
-            {
-              if (simulation.IsRunning ())
-                {
-                  simulation.Stop ();
-                  simulation.CreateRandomState ();
-                  simulation.ResetGeneration ();
-                  simulation.Start ();
-                }
-              else
-                {
-                  simulation.ClearGrid ();
-                  simulation.ResetGeneration ();
-                }
-            }
+            presetIndex = (presetIndex + step + count) % count;
+          world.SetRule (presets[presetIndex]);
+          cells.SetPalette (presets[presetIndex].states);
+          randomize (world);
         }
-      // Toogle random color effect
-      else if (IsKeyPressed (KEY_C))
+      if (IsKeyPressed (KEY_TAB))
         {
-          simulation.ToggleRandomColors ();
+          CellFilter next = world.Filter () == CellFilter::All
+                                ? CellFilter::AliveOnly
+                            : world.Filter () == CellFilter::AliveOnly
+                                ? CellFilter::DyingOnly
+                                : CellFilter::All;
+          world.SetFilter (next);
         }
-      // Fullscreen toggle
-      else if (IsKeyPressed (KEY_F))
+      if (IsKeyPressed (KEY_V))
         {
-          ToggleFullscreen ();
+          camera.ToggleMode ();
         }
-      // Open / close menu
-      else if (IsKeyPressed (KEY_F1)
-               || (IsMenuActive && IsKeyPressed (KEY_ESCAPE)))
+      if (IsKeyPressed (KEY_O))
         {
-          IsMenuActive = !IsMenuActive;
+          camera.ToggleAutoRotate ();
         }
-      // One step
-      else if (IsKeyPressed (KEY_S) && !simulation.IsRunning () && !oneStep)
+      if (IsKeyPressed (KEY_H))
         {
-          oneStep = true;
-          simulation.Start ();
+          camera.ResetView ();
         }
-      // Play/Pause music
-      else if (IsKeyPressed (KEY_M))
+      if (IsKeyPressed (KEY_F))
+        {
+          ToggleBorderlessWindowed ();
+        }
+      if (IsKeyPressed (KEY_F1) || (helpOpen && IsKeyPressed (KEY_ESCAPE)))
+        {
+          helpOpen = !helpOpen;
+        }
+      if (IsKeyPressed (KEY_M) && musicLoaded)
         {
           playMusic ? PauseMusicStream (music) : ResumeMusicStream (music);
           playMusic = !playMusic;
@@ -325,52 +452,85 @@ main ()
       // 2. Updating state
       // -----------------
 
-      simulation.Update ();
-      if (simulation.IsClear ())
+      world.Update (dt);
+      if (world.TakeFacesChanged ())
         {
-          simulation.Stop ();
+          cells.Upload (world.Faces ());
         }
+
+      bool mouseForCamera = !overHelp && !dragHelp;
+      camera.Update (dt, mouseForCamera || camera.IsLooking (), true);
+      renderParams.cellScale = 1.0f - cellGap;
 
       // ----------
       // 3. Drawing
       // ----------
 
-      // Update top bar title
-      string runStatus = simulation.IsRunning () ? "Running" : "Pause";
-      string fpsStatus = "Target FPS: " + to_string (fps);
+      Camera3D view = camera.GetCamera ();
 
-      string strInfo
-          = GAME_NAME + HYPEN + runStatus + HYPEN + fpsStatus + HYPEN
-            + "Press F1 to open MENU" + HYPEN
-            + "Generation: " + to_string (simulation.GetGeneration ());
-      const char *info = strInfo.c_str ();
-
-      // Drawing the window
       BeginDrawing ();
-      ClearBackground (EDGE);                        // Clear the background
-      DrawRectangle (0, 0, WINDOW_WIDTH, 30, BLACK); // Draw top bar
-      DrawText (info, 5, 5, 20, WHITE);              // Write top bar text
-      DrawFPS (WINDOW_WIDTH - 90, 5); // Write FPS to right corner
+      ClearBackground (Background);
 
-      simulation.Draw (); // Draw new grid
+      BeginMode3D (view);
+      DrawEnvironment ();
+      cells.Draw (view.position, renderParams);
+      EndMode3D ();
 
-      if (IsMenuActive) // F1 Menu open
+      // Top bar
+      const int screenWidth = GetScreenWidth ();
+      const int screenHeight = GetScreenHeight ();
+      DrawRectangle (0, 0, screenWidth, 30, Fade (BLACK, 0.65f));
+      std::string info
+          = std::string (GameName) + "  |  "
+            + (world.IsRunning () ? "Running" : "Pause") + "  |  Generation "
+            + std::to_string (world.Generation ()) + "  |  Alive "
+            + FormatCount (world.Stats ().alive) + "  Dying "
+            + FormatCount (world.Stats ().dying) + "  |  "
+            + FormatSpeed (SpeedSteps[speedStep]) + "  |  F1 - help";
+      DrawText (info.c_str (), 8, 6, 20, RAYWHITE);
+      DrawFPS (screenWidth - 90, 6);
+
+      // Bottom status line
+      char status[256];
+      std::snprintf (
+          status, sizeof (status),
+          "Rule: %s   |   Grid %d^3   |   Camera: %s%s   |   Showing %s   |"
+          "   Step %.1f ms   |   Faces %s",
+          RuleLabel (world.GetRule ()).c_str (), world.Size (),
+          camera.Mode () == ViewMode::Orbit ? "orbit" : "free flight",
+          camera.AutoRotate () && camera.Mode () == ViewMode::Orbit
+              ? " (auto)"
+              : "",
+          FilterLabel (world.Filter ()), world.LastStepMs (),
+          FormatCount (cells.FaceCount ()).c_str ());
+      DrawRectangle (0, screenHeight - 26, screenWidth, 26,
+                     Fade (BLACK, 0.55f));
+      DrawText (status, 8, screenHeight - 21, 10 * 2 - 4, LIGHTGRAY);
+
+      if (helpOpen)
         {
-          IsMenuActive = !GuiWindowBox (
-              { menuWindow.x, menuWindow.y, menuWindow.z, menuWindow.w },
-              "#198#Menu");
-          DrawText (helpText, menuWindow.x + 10, menuWindow.y + 30, 10,
-                    DARKGRAY);
+          helpOpen = !GuiWindowBox (helpWindow, "#193#Help");
+          DrawText (HelpText, static_cast<int> (helpWindow.x) + 12,
+                    static_cast<int> (helpWindow.y) + 36, 20, DARKGRAY);
+        }
+
+      bool quitAfterFrame = false;
+      if (!dev.screenshot.empty () && elapsed >= dev.delay)
+        {
+          rlDrawRenderBatchActive ();
+          Image shot = LoadImageFromScreen ();
+          ExportImage (shot, dev.screenshot.c_str ());
+          UnloadImage (shot);
+          quitAfterFrame = true;
         }
       EndDrawing ();
-
-      if (oneStep)
-        {
-          oneStep = false;
-          simulation.Stop ();
-        }
+      if (quitAfterFrame)
+        break;
     }
-  UnloadMusicStream (music);
+
+  cells.Unload ();
+  if (musicLoaded)
+    UnloadMusicStream (music);
   CloseAudioDevice ();
   CloseWindow ();
 }
