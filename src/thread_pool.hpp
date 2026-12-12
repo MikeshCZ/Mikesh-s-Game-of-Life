@@ -6,6 +6,11 @@
 #include <thread>
 #include <vector>
 
+// Raise the scheduling priority of the calling thread. On macOS threads
+// without a QoS class tend to land on the efficiency cores while the GPU is
+// busy, which makes the simulation several times slower.
+void SetHighThreadPriority ();
+
 // Small persistent pool of worker threads used for the simulation and for
 // building the render data. ParallelFor is thread safe and blocking.
 class ThreadPool

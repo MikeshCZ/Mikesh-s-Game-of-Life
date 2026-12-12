@@ -20,20 +20,63 @@ enum class CellFilter
   DyingOnly  // only states >= 2
 };
 
-// Visible cell face packed into 32 bits for the GPU:
-//   bits  0- 7  x
-//   bits  8-15  y
-//   bits 16-23  z
-//   bits 24-26  face direction (0 +X, 1 -X, 2 +Y, 3 -Y, 4 +Z, 5 -Z)
-//   bits 27-31  cell state (1 .. 31)
-using PackedFace = uint32_t;
+// Cutting the cube open to look inside
+enum class SectionMode
+{
+  Off,
+  Cut,  // keep cells with coordinate <= position along the axis
+  Slice // keep only a thin layer starting at position
+};
+
+struct Section
+{
+  SectionMode mode = SectionMode::Off;
+  int axis = 0;      // 0 = x, 1 = y, 2 = z
+  int position = 0;  // cell index along the axis
+  int thickness = 1; // layers shown in Slice mode
+};
+
+// Where the "previous" state of every cell comes from, used for the smooth
+// transition between generations
+enum class PreviousState
+{
+  Same,     // no transition (previous == current)
+  LastStep, // the generation before the last Step (only right after Step)
+  Empty     // everything grows from nothing (after a random fill)
+};
+
+// What ExtractFaces generates
+struct FaceQuery
+{
+  CellFilter filter = CellFilter::All;
+  Section section;
+  // Also emit faces between neighbouring cells (cells drawn with gaps)
+  bool allFaces = false;
+  PreviousState previous = PreviousState::Same;
+};
+
+// One visible cell face, uploaded to the GPU as two 4 byte attributes.
+// A state of 0 means "not visible" in that generation: state 0 grows a new
+// cell, previous 0 ... shrinks a vanishing one.
+struct FaceInstance
+{
+  uint8_t x, y, z;
+  uint8_t face;     // 0 +X, 1 -X, 2 +Y, 3 -Y, 4 +Z, 5 -Z
+  uint8_t state;    // current state (0 = vanishing cell)
+  uint8_t previous; // previous state (0 = newborn cell)
+  // Ambient occlusion of the 4 corners, 2 bits each (3 = open, 0 = fully
+  // occluded), corners in the order (-T,-B) (+T,-B) (+T,+B) (-T,+B)
+  uint8_t ao;
+  uint8_t pad;
+};
+static_assert (sizeof (FaceInstance) == 8, "FaceInstance must be 8 bytes");
 
 // Cubic grid of size^3 cells running a multi-state 3D cellular automaton
 class Automaton
 {
 public:
   static constexpr int MinSize = 16;
-  static constexpr int MaxSize = 256; // limited by the 8 bit face packing
+  static constexpr int MaxSize = 256; // limited by the 8 bit coordinates
 
   explicit Automaton (int size);
 
@@ -52,11 +95,11 @@ public:
   // Advance one generation
   void Step (const Rule &rule, bool wrapEdges, ThreadPool &pool);
 
-  // Collect the faces of non-empty cells that border on an empty cell.
-  // With allFaces == true also faces between two neighbouring cells are
-  // emitted (needed when cells are drawn smaller than the grid spacing).
-  void ExtractFaces (std::vector<PackedFace> &out, CellFilter filter,
-                     bool allFaces, ThreadPool &pool) const;
+  // Collect the cell faces that can be seen. A face is skipped only when
+  // both the cell and its neighbour are visible in the previous and in the
+  // current generation, so growing and shrinking cells stay closed.
+  void ExtractFaces (std::vector<FaceInstance> &out, const FaceQuery &query,
+                     ThreadPool &pool) const;
 
   const AutomatonStats &Stats () const { return stats; }
   // Recount the statistics (after manual edits)
@@ -70,7 +113,7 @@ private:
 
   int n;
   std::vector<uint8_t> cells; // current generation
-  std::vector<uint8_t> next;  // next generation (scratch)
+  std::vector<uint8_t> next;  // previous generation right after Step
   std::vector<uint8_t> sumX;  // alive count along x (scratch)
   std::vector<uint8_t> sumXY; // alive count in the x-y 3x3 square (scratch)
   AutomatonStats stats;

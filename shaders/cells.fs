@@ -1,57 +1,104 @@
 #version 330
 
 in vec3 fragPos;
-in vec3 fragNormal;
 in vec2 fragUV;
-flat in int fragState;
+flat in vec3 fragNormal;
+flat in vec3 fragTangent;
+flat in vec3 fragBitangent;
+flat in vec3 fragColor; // linear base color (already blended between states)
+flat in float fragGlow; // emission strength
+flat in vec4 fragAO;    // ambient occlusion per corner (1 = open)
 
-uniform vec3 palette[32]; // base color per state
-uniform float glow[32];   // emission strength per state
 uniform vec3 cameraPos;
-uniform vec3 lightDir;    // direction the light travels
-uniform vec3 fogColor;
+uniform vec3 lightDir;   // direction the key light travels
+uniform vec3 fogColor;   // linear
 uniform float fogDensity;
+uniform float cellSize;
+uniform float xray;      // 0 = solid, > 0 = additive hologram with this strength
+uniform float time;
+uniform int sectionAxis;    // -1 = no section
+uniform vec2 sectionPlanes; // world coordinates of the low / high cut plane
 
 out vec4 finalColor;
 
 void main()
 {
-    vec3 base = palette[fragState];
-    float g = glow[fragState];
-    vec3 n = normalize(fragNormal);
+    vec3 base = fragColor;
+    float g = fragGlow;
+    vec3 n = gl_FrontFacing ? fragNormal : -fragNormal;
     vec3 v = normalize(cameraPos - fragPos);
+    float dist = length(cameraPos - fragPos);
 
-    // Panel pattern: glowing frame along the cell border with a thin dark
-    // seam between cells. Fades out when a cell covers only a few pixels.
+    // Panel pattern: glowing band along the border, thin dark seam between
+    // cells. Fades to its average when a cell covers only a few pixels.
     vec2 a = abs(fragUV);
     float edge = max(a.x, a.y);
     float w = fwidth(edge);
-    float frame = smoothstep(0.80 - w, 0.80 + w, edge);
-    float seam = smoothstep(0.95 - w, 0.95 + w, edge);
-    float detail = 1.0 - smoothstep(0.12, 0.45, w);
-    frame = mix(0.36, frame, detail);
-    seam = mix(0.10, seam, detail);
+    float detail = 1.0 - smoothstep(0.10, 0.40, w);
+    float band = smoothstep(0.78 - w, 0.78 + w, edge)
+               * (1.0 - smoothstep(0.92 - w, 0.92 + w, edge));
+    float seam = smoothstep(0.955 - w, 0.955 + w, edge);
+    band = mix(0.20, band, detail);
+    seam = mix(0.06, seam, detail);
 
-    // Lighting: key light, sky/ground hemisphere and a bit of specular
+    // Bevelled border: tilt the normal towards the nearest edge
+    float bevel = smoothstep(0.90, 1.0, edge) * detail;
+    vec3 edgeDir = a.x > a.y ? fragTangent * sign(fragUV.x)
+                             : fragBitangent * sign(fragUV.y);
+    vec3 bn = normalize(n + edgeDir * bevel * 0.9);
+
+    if (xray > 0.0)
+    {
+        // Hologram: mostly the glowing frame, faces barely visible
+        vec3 holo = base * (g * (0.04 + 1.6 * band) + 0.015);
+        holo *= xray * exp(-dist * fogDensity);
+        finalColor = vec4(holo, 1.0);
+        return;
+    }
+
+    // Voxel ambient occlusion, interpolated between the corners
+    // (order: (-,-) (+,-) (+,+) (-,+))
+    vec2 st = fragUV * 0.5 + 0.5;
+    float ao = mix(mix(fragAO.x, fragAO.y, st.x), mix(fragAO.w, fragAO.z, st.x), st.y);
+    float occlusion = mix(0.22, 1.0, ao * ao * (3.0 - 2.0 * ao));
+
+    // Lighting: key light, hemisphere ambient, specular
     vec3 l = -lightDir;
-    float key = max(dot(n, l), 0.0);
-    float hemi = 0.5 + 0.5 * n.y;
-    vec3 lit = base * (0.10 + 0.50 * key + 0.25 * hemi);
+    float key = max(dot(bn, l), 0.0);
+    float hemi = 0.5 + 0.5 * bn.y;
+    vec3 diffuse = base * (0.03 + 0.28 * key + 0.10 * hemi) * occlusion;
     vec3 h = normalize(l + v);
-    float spec = pow(max(dot(n, h), 0.0), 48.0) * 0.30;
+    float spec = pow(max(dot(bn, h), 0.0), 64.0) * 0.5;
 
-    vec3 emissive = base * g * (0.30 + 1.10 * frame * (1.0 - seam));
-    float fresnel = pow(1.0 - max(dot(n, v), 0.0), 3.0);
+    // Placeholder environment reflection (dark hall with ceiling lights)
+    vec3 r = reflect(-v, bn);
+    float ceiling = smoothstep(0.55, 0.95, r.y);
+    float fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(bn, v), 0.0), 5.0);
+    vec3 reflection = vec3(0.45, 0.65, 1.0) * ceiling * 0.35 * fresnel * occlusion;
 
-    vec3 color = lit * (1.0 - 0.5 * g) + emissive + spec + base * fresnel * 0.25 * g;
-    color *= 1.0 - 0.55 * seam;
+    // Emission: bright frame band, dim face, soft core
+    float core = 1.0 - smoothstep(0.0, 0.8, edge);
+    vec3 emission = base * g * ((0.16 + 0.18 * core * detail) * occlusion
+                              + 3.0 * band * mix(0.45, 1.0, occlusion));
+
+    vec3 color = diffuse + vec3(spec) + reflection + emission;
+    color *= 1.0 - 0.85 * seam;
+
+    // Faces lying on a section plane light up like a scanner cut
+    if (sectionAxis >= 0)
+    {
+        float c = fragPos[sectionAxis];
+        float na = n[sectionAxis];
+        float eps = cellSize * 0.02;
+        bool onCut = (na > 0.5 && abs(c - sectionPlanes.y) < eps)
+                  || (na < -0.5 && abs(c - sectionPlanes.x) < eps);
+        if (onCut)
+        {
+            color += base * (0.5 + 1.6 * band) + vec3(0.01, 0.03, 0.04);
+        }
+    }
 
     // Exponential distance fog
-    float dist = length(cameraPos - fragPos);
-    color = mix(color, fogColor, 1.0 - exp(-dist * fogDensity));
-
-    // Soft shoulder until the HDR pipeline arrives
-    color = color / (1.0 + 0.35 * max(color - 0.65, 0.0));
-
+    color = mix(fogColor, color, exp(-dist * fogDensity));
     finalColor = vec4(color, 1.0);
 }

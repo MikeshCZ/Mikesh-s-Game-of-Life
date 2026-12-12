@@ -1,11 +1,18 @@
 #include "world.hpp"
+#include <algorithm>
 #include <chrono>
 #include <random>
+
+namespace
+{
+// Cells growing in after a random fill
+constexpr float SpawnDuration = 0.6f;
+}
 
 World::World (int size, const Rule &rule, ThreadPool &pool)
     : pool (pool), automaton (size), rule (rule)
 {
-  Rebuild ();
+  Rebuild (PreviousState::Same);
 }
 
 World::~World ()
@@ -19,6 +26,8 @@ World::~World ()
 void
 World::Update (float dt)
 {
+  sinceChange += dt;
+
   // Take over a finished generation
   if (job.valid ()
       && job.wait_for (std::chrono::seconds (0)) == std::future_status::ready)
@@ -47,18 +56,41 @@ World::Update (float dt)
     }
 }
 
+float
+World::TransitionDuration () const
+{
+  if (!transitions)
+    return 0.0f;
+  // Single steps get a comfortable transition, running simulations use most
+  // of the time between generations
+  if (!running)
+    return 0.35f;
+  if (speed <= 0.0f)
+    return 0.0f;
+  return std::min (0.75f / speed, 0.6f);
+}
+
+float
+World::TransitionProgress () const
+{
+  if (lastDuration <= 0.0f)
+    return 1.0f;
+  return std::min (sinceChange / lastDuration, 1.0f);
+}
+
 void
 World::Launch ()
 {
   Rule ruleCopy = rule;
   bool wrap = wrapEdges;
-  CellFilter filterCopy = filter;
-  bool all = allFaces;
-  job = std::async (std::launch::async, [this, ruleCopy, wrap, filterCopy,
-                                         all] {
+  FaceQuery jobQuery = query;
+  jobQuery.previous
+      = transitions ? PreviousState::LastStep : PreviousState::Same;
+  job = std::async (std::launch::async, [this, ruleCopy, wrap, jobQuery] {
+    SetHighThreadPriority ();
     auto start = std::chrono::steady_clock::now ();
     automaton.Step (ruleCopy, wrap, pool);
-    automaton.ExtractFaces (jobFaces, filterCopy, all, pool);
+    automaton.ExtractFaces (jobFaces, jobQuery, pool);
     auto end = std::chrono::steady_clock::now ();
     jobMs = std::chrono::duration<float, std::milli> (end - start).count ();
   });
@@ -73,6 +105,8 @@ World::Collect ()
   lastStepMs = jobMs;
   generation++;
   facesChanged = true;
+  sinceChange = 0.0f;
+  lastDuration = TransitionDuration ();
 }
 
 void
@@ -85,13 +119,25 @@ World::Finish ()
 }
 
 void
-World::Rebuild ()
+World::Rebuild (PreviousState previous)
 {
   Finish ();
   automaton.RecountStats (pool);
-  automaton.ExtractFaces (faces, filter, allFaces, pool);
+  FaceQuery rebuildQuery = query;
+  rebuildQuery.previous = previous;
+  automaton.ExtractFaces (faces, rebuildQuery, pool);
   stats = automaton.Stats ();
   facesChanged = true;
+  if (previous == PreviousState::Empty && transitions)
+    {
+      sinceChange = 0.0f;
+      lastDuration = SpawnDuration;
+    }
+  else
+    {
+      // Nothing to animate
+      lastDuration = 0.0f;
+    }
 }
 
 void
@@ -131,7 +177,7 @@ World::Clear ()
   Finish ();
   automaton.Clear ();
   generation = 0;
-  Rebuild ();
+  Rebuild (PreviousState::Same);
 }
 
 void
@@ -142,7 +188,7 @@ World::Randomize (float coreFraction, float density)
   std::random_device rd;
   automaton.FillRandom (coreFraction, density, rd ());
   generation = 0;
-  Rebuild ();
+  Rebuild (PreviousState::Empty);
 }
 
 void
@@ -150,7 +196,7 @@ World::SetCell (int x, int y, int z, uint8_t state)
 {
   Finish ();
   automaton.Set (x, y, z, state);
-  Rebuild ();
+  Rebuild (PreviousState::Same);
 }
 
 void
@@ -168,22 +214,34 @@ World::SetWrapEdges (bool wrap)
 }
 
 void
-World::SetFilter (CellFilter newFilter)
+World::SetFilter (CellFilter filter)
 {
-  if (filter != newFilter)
+  if (query.filter != filter)
     {
-      filter = newFilter;
-      Rebuild ();
+      query.filter = filter;
+      Rebuild (PreviousState::Same);
+    }
+}
+
+void
+World::SetSection (const Section &section)
+{
+  const Section &s = query.section;
+  if (s.mode != section.mode || s.axis != section.axis
+      || s.position != section.position || s.thickness != section.thickness)
+    {
+      query.section = section;
+      Rebuild (PreviousState::Same);
     }
 }
 
 void
 World::SetAllFaces (bool all)
 {
-  if (allFaces != all)
+  if (query.allFaces != all)
     {
-      allFaces = all;
-      Rebuild ();
+      query.allFaces = all;
+      Rebuild (PreviousState::Same);
     }
 }
 

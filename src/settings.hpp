@@ -22,6 +22,14 @@ struct Settings
   float randomCore = 0.35f;     // random fill: core size relative to grid
   float randomDensity = 0.35f;  // random fill: probability of alive cell
 
+  // Graphics
+  float renderScale = 1.0f;     // internal resolution (0.5 - 1.0)
+  float bloomStrength = 0.12f;  // 0 = bloom off
+  float exposure = 1.0f;
+  bool fxaa = true;             // anti-aliasing
+  bool transitions = true;      // smooth transition between generations
+  float xrayStrength = 0.35f;   // brightness of the x-ray view
+
   // Look and controls
   float cellGap = 0.0f;         // gap between cells (0 - 0.45)
   float mouseSensitivity = 1.0f;

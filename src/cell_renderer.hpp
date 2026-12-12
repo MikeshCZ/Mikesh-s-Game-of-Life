@@ -6,14 +6,22 @@
 // Per-frame look of the cells
 struct CellRenderParams
 {
-  float cellScale = 1.0f;                   // 1 = cells touch, < 1 = gaps
-  Vector3 lightDirection{ -0.4f, -1.0f, -0.3f };
-  Color fogColor{ 8, 10, 16, 255 };
-  float fogDensity = 0.004f;
+  float cellScale = 1.0f;  // 1 = cells touch, < 1 = gaps
+  float transition = 1.0f; // progress of the generation transition (0..1)
+  float xray = 0.0f;       // 0 = solid cells, > 0 = see-through glow
+  Vector3 lightDirection{ -0.45f, -1.0f, -0.3f };
+  Color fogColor{ 6, 8, 13, 255 };
+  float fogDensity = 0.006f;
+  float time = 0.0f;
+  // Faces lying on the section planes glow (axis -1 = no section)
+  int sectionAxis = -1;
+  float sectionLow = -1e9f;  // world coordinate of the lower cut plane
+  float sectionHigh = 1e9f;  // world coordinate of the upper cut plane
 };
 
-// Draws the visible cell faces with GPU instancing: every face is a single
-// 32 bit instance (see PackedFace) expanded to a quad in the vertex shader.
+// Draws the visible cell faces with GPU instancing: every face is one
+// 8 byte instance (see FaceInstance) expanded to a quad in the vertex shader.
+// Outputs linear HDR color for the post processing.
 class CellRenderer
 {
 public:
@@ -23,10 +31,12 @@ public:
   // Grid of gridSize^3 cells occupying a cube of worldSize with its minimum
   // corner at origin
   void SetGrid (int gridSize, float worldSize, Vector3 origin);
+  float CellSize () const { return cellSize; }
+  Vector3 GridOrigin () const { return gridOrigin; }
   // Colors for the states of the current rule
   void SetPalette (int states);
 
-  void Upload (const std::vector<PackedFace> &faces);
+  void Upload (const std::vector<FaceInstance> &faces);
   // Must be called between BeginMode3D and EndMode3D
   void Draw (Vector3 cameraPosition, const CellRenderParams &params);
 
@@ -50,10 +60,15 @@ private:
   int locGridOrigin = -1;
   int locCellSize = -1;
   int locCellScale = -1;
+  int locTransition = -1;
   int locPalette = -1;
   int locGlow = -1;
   int locCameraPos = -1;
   int locLightDir = -1;
   int locFogColor = -1;
   int locFogDensity = -1;
+  int locXray = -1;
+  int locTime = -1;
+  int locSectionAxis = -1;
+  int locSectionPlanes = -1;
 };

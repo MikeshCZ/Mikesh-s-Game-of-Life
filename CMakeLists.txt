@@ -48,6 +48,7 @@ set(SOURCES
     src/camera_controller.cpp
     src/cell_renderer.cpp
     src/intro.cpp
+    src/post_process.cpp
     src/rules.cpp
     src/settings.cpp
     src/raygui_impl.cpp
@@ -60,6 +61,7 @@ set(HEADERS
     src/camera_controller.hpp
     src/cell_renderer.hpp
     src/intro.hpp
+    src/post_process.hpp
     src/rules.hpp
     src/settings.hpp
     src/thread_pool.hpp
@@ -75,6 +77,14 @@ if(MSVC)
 else()
     target_compile_options(${PROJECT_NAME} PRIVATE -Wall -Wextra)
 endif()
+# The simulation is the hot path: optimize it even in Debug builds (VS Code
+# configures Debug by default), otherwise large grids get several times slower.
+# MSVC is left alone because /O2 conflicts with its Debug runtime checks.
+if(NOT MSVC)
+    set_source_files_properties(src/automaton.cpp PROPERTIES COMPILE_OPTIONS
+        "$<$<CONFIG:Debug>:-O2>")
+endif()
+
 # Third party code: no warnings
 set_source_files_properties(src/raygui_impl.cpp PROPERTIES COMPILE_OPTIONS
     "$<IF:$<CXX_COMPILER_ID:MSVC>,/W0,-w>")

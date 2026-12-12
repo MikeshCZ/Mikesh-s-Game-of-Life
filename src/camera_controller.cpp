@@ -96,7 +96,8 @@ CameraController::ToggleMode ()
 }
 
 void
-CameraController::Update (float dt, bool mouseAllowed, bool keyboardAllowed)
+CameraController::Update (float dt, bool mouseAllowed, bool keyboardAllowed,
+                          bool wheelAllowed)
 {
   // Right mouse button grabs the mouse for looking around / orbiting
   bool shift = IsKeyDown (KEY_LEFT_SHIFT) || IsKeyDown (KEY_RIGHT_SHIFT);
@@ -136,7 +137,7 @@ CameraController::Update (float dt, bool mouseAllowed, bool keyboardAllowed)
       mouseDelta = { 0, 0 };
       skipMouseDelta = false;
     }
-  float wheel = mouseAllowed ? GetMouseWheelMove () : 0.0f;
+  float wheel = (mouseAllowed && wheelAllowed) ? GetMouseWheelMove () : 0.0f;
 
   if (mode == ViewMode::Orbit)
     {

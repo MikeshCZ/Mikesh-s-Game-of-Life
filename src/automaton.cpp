@@ -257,11 +257,12 @@ Automaton::RecountStats (ThreadPool &pool)
 }
 
 void
-Automaton::ExtractFaces (std::vector<PackedFace> &out, CellFilter filter,
-                         bool allFaces, ThreadPool &pool) const
+Automaton::ExtractFaces (std::vector<FaceInstance> &out,
+                         const FaceQuery &query, ThreadPool &pool) const
 {
   const int size = n;
-  auto visible = [filter] (uint8_t s) -> bool {
+  const CellFilter filter = query.filter;
+  auto stateVisible = [filter] (uint8_t s) -> bool {
     switch (filter)
       {
       case CellFilter::AliveOnly:
@@ -273,49 +274,135 @@ Automaton::ExtractFaces (std::vector<PackedFace> &out, CellFilter filter,
       }
   };
 
+  // Section: range of kept coordinates along the section axis
+  const Section &section = query.section;
+  const int axis = std::clamp (section.axis, 0, 2);
+  int keepFrom = 0;
+  int keepTo = size - 1;
+  if (section.mode == SectionMode::Cut)
+    {
+      keepTo = std::clamp (section.position, 0, size - 1);
+    }
+  else if (section.mode == SectionMode::Slice)
+    {
+      keepFrom = std::clamp (section.position, 0, size - 1);
+      keepTo = std::min (size - 1, keepFrom + std::max (1, section.thickness)
+                                       - 1);
+    }
+  auto inSection = [axis, keepFrom, keepTo] (int x, int y, int z) -> bool {
+    int c = axis == 0 ? x : (axis == 1 ? y : z);
+    return c >= keepFrom && c <= keepTo;
+  };
+
+  // Previous generation
+  const PreviousState previousMode = query.previous;
+  const uint8_t *current = cells.data ();
+  const uint8_t *previous
+      = previousMode == PreviousState::LastStep ? next.data () : current;
+  auto previousAt = [previousMode, previous] (size_t i) -> uint8_t {
+    return previousMode == PreviousState::Empty ? 0 : previous[i];
+  };
+
+  const bool allFaces = query.allFaces;
   static const int dirs[6][3] = { { 1, 0, 0 },  { -1, 0, 0 }, { 0, 1, 0 },
                                   { 0, -1, 0 }, { 0, 0, 1 },  { 0, 0, -1 } };
+  // Face tangent and bitangent, must match T[] and B[] in cells.vs
+  static const int tangents[6][3] = { { 0, 1, 0 }, { 0, 0, 1 }, { 0, 0, 1 },
+                                      { 1, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 } };
+  static const int bitangents[6][3]
+      = { { 0, 0, 1 }, { 0, 1, 0 }, { 1, 0, 0 },
+          { 0, 0, 1 }, { 0, 1, 0 }, { 1, 0, 0 } };
+  static const int cornerSigns[4][2]
+      = { { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, 1 } };
+
+  // Is there a visible cell (current generation)?
+  auto occupied = [&] (int x, int y, int z) -> int {
+    if (x < 0 || y < 0 || z < 0 || x >= size || y >= size || z >= size
+        || !inSection (x, y, z))
+      return 0;
+    return stateVisible (cells[Index (x, y, z)]) ? 1 : 0;
+  };
+
+  // Classic voxel ambient occlusion: for every corner of the face look at
+  // the two side cells and the corner cell in front of it
+  auto ambientOcclusion = [&] (int x, int y, int z, int d) -> uint8_t {
+    const int *nrm = dirs[d];
+    const int *t = tangents[d];
+    const int *b = bitangents[d];
+    int fx = x + nrm[0];
+    int fy = y + nrm[1];
+    int fz = z + nrm[2];
+    uint8_t packed = 0;
+    for (int k = 0; k < 4; k++)
+      {
+        int su = cornerSigns[k][0];
+        int sv = cornerSigns[k][1];
+        int side1 = occupied (fx + t[0] * su, fy + t[1] * su, fz + t[2] * su);
+        int side2 = occupied (fx + b[0] * sv, fy + b[1] * sv, fz + b[2] * sv);
+        int corner = occupied (fx + t[0] * su + b[0] * sv,
+                               fy + t[1] * su + b[1] * sv,
+                               fz + t[2] * su + b[2] * sv);
+        int level = (side1 && side2) ? 0 : 3 - (side1 + side2 + corner);
+        packed |= static_cast<uint8_t> (level << (2 * k));
+      }
+    return packed;
+  };
 
   // One output list per z slice keeps the result deterministic
-  std::vector<std::vector<PackedFace> > slices (size);
+  std::vector<std::vector<FaceInstance> > slices (size);
 
   pool.ParallelFor (size, [&] (int begin, int end) {
     for (int z = begin; z < end; z++)
       {
-        std::vector<PackedFace> &list = slices[z];
+        std::vector<FaceInstance> &list = slices[z];
         for (int y = 0; y < size; y++)
           for (int x = 0; x < size; x++)
             {
-              uint8_t s = cells[Index (x, y, z)];
-              if (!visible (s))
+              const size_t i = Index (x, y, z);
+              const bool kept = inSection (x, y, z);
+              const uint8_t s = current[i];
+              const uint8_t p = previousAt (i);
+              const bool nowVisible = kept && stateVisible (s);
+              const bool wasVisible = kept && stateVisible (p);
+              if (!nowVisible && !wasVisible)
                 continue;
+              const bool stable = nowVisible && wasVisible;
 
-              bool neighbourVisible[6];
+              // Neighbours visible in both generations hide the shared face
+              bool neighbourStable[6];
               int covered = 0;
               for (int d = 0; d < 6; d++)
                 {
                   int nx = x + dirs[d][0];
                   int ny = y + dirs[d][1];
                   int nz = z + dirs[d][2];
-                  bool v = nx >= 0 && ny >= 0 && nz >= 0 && nx < size
-                           && ny < size && nz < size
-                           && visible (cells[Index (nx, ny, nz)]);
-                  neighbourVisible[d] = v;
+                  bool v = false;
+                  if (nx >= 0 && ny >= 0 && nz >= 0 && nx < size
+                      && ny < size && nz < size && inSection (nx, ny, nz))
+                    {
+                      size_t ni = Index (nx, ny, nz);
+                      v = stateVisible (current[ni])
+                          && stateVisible (previousAt (ni));
+                    }
+                  neighbourStable[d] = v;
                   covered += v;
                 }
-              if (covered == 6)
+              if (stable && covered == 6)
                 continue; // fully enclosed, never visible
 
-              const PackedFace base = static_cast<PackedFace> (x)
-                                      | (static_cast<PackedFace> (y) << 8)
-                                      | (static_cast<PackedFace> (z) << 16)
-                                      | (static_cast<PackedFace> (s) << 27);
+              FaceInstance face{};
+              face.x = static_cast<uint8_t> (x);
+              face.y = static_cast<uint8_t> (y);
+              face.z = static_cast<uint8_t> (z);
+              face.state = nowVisible ? s : 0;
+              face.previous = wasVisible ? p : 0;
               for (int d = 0; d < 6; d++)
                 {
-                  if (allFaces || !neighbourVisible[d])
+                  if (allFaces || !stable || !neighbourStable[d])
                     {
-                      list.push_back (base
-                                      | (static_cast<PackedFace> (d) << 24));
+                      face.face = static_cast<uint8_t> (d);
+                      face.ao = ambientOcclusion (x, y, z, d);
+                      list.push_back (face);
                     }
                 }
             }

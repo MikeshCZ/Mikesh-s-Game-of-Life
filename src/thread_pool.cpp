@@ -1,6 +1,18 @@
 #include "thread_pool.hpp"
 #include <algorithm>
 #include <memory>
+#if defined(__APPLE__)
+#include <pthread.h>
+#include <sys/qos.h>
+#endif
+
+void
+SetHighThreadPriority ()
+{
+#if defined(__APPLE__)
+  pthread_set_qos_class_self_np (QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
+}
 
 namespace
 {
@@ -48,6 +60,7 @@ ThreadPool::Size () const
 void
 ThreadPool::WorkerLoop ()
 {
+  SetHighThreadPriority ();
   for (;;)
     {
       std::function<void ()> task;

@@ -24,7 +24,9 @@ public:
 
   // Read input and move the camera. With mouseAllowed == false the mouse is
   // ignored (e.g. when it hovers over the GUI), keyboardAllowed likewise.
-  void Update (float dt, bool mouseAllowed, bool keyboardAllowed);
+  // wheelAllowed == false leaves the mouse wheel to someone else.
+  void Update (float dt, bool mouseAllowed, bool keyboardAllowed,
+               bool wheelAllowed = true);
 
   ViewMode Mode () const { return mode; }
   void SetMode (ViewMode newMode);

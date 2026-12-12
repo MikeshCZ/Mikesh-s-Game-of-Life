@@ -1,6 +1,7 @@
 ﻿#include "camera_controller.hpp"
 #include "cell_renderer.hpp"
 #include "intro.hpp"
+#include "post_process.hpp"
 #include "rules.hpp"
 #include "settings.hpp"
 #include "thread_pool.hpp"
@@ -24,7 +25,8 @@ constexpr float WorldSize = 40.0f; // edge of the cell cube
 constexpr float FloorGap = 4.0f;   // cube bottom above the floor
 const Vector3 GridOrigin{ -WorldSize / 2, FloorGap, -WorldSize / 2 };
 const Vector3 GridCenter{ 0.0f, FloorGap + WorldSize / 2, 0.0f };
-const Color Background{ 8, 10, 16, 255 };
+// Clear color of the HDR scene (linear values, the tone mapper lifts them)
+const Color Background{ 2, 3, 5, 255 };
 
 const char *GameName = "Mikesh's Game of Life 3D";
 
@@ -32,7 +34,7 @@ const char *GameName = "Mikesh's Game of Life 3D";
 const float SpeedSteps[] = { 0.5f, 1, 2, 3, 5, 8, 10, 15, 20, 30, 45, 60, 0 };
 constexpr int SpeedStepCount = sizeof (SpeedSteps) / sizeof (SpeedSteps[0]);
 
-const char *HelpText = "[F1] - Show / close this help\n"
+const char *HelpLeft = "[F1] - Show / close this help\n"
                        "[F10] - Exit the game\n"
                        "\n"
                        "SIMULATION\n"
@@ -40,8 +42,7 @@ const char *HelpText = "[F1] - Show / close this help\n"
                        "[N] - One generation (when paused)\n"
                        "[Enter] - Random fill / clear\n"
                        "[Up] [Down] - Simulation speed\n"
-                       "[ [ ] or [ ] ] - Previous / next rule preset\n"
-                       "[Tab] - Show all / alive / dying cells\n"
+                       "[ [ ] or [ ] ] - Previous / next rule\n"
                        "\n"
                        "CAMERA\n"
                        "[V] - Switch orbit / free flight\n"
@@ -51,12 +52,20 @@ const char *HelpText = "[F1] - Show / close this help\n"
                        "[W A S D] - Fly, [E] [Q] up / down\n"
                        "[Shift] / [Ctrl] - Faster / slower\n"
                        "[O] - Auto rotation (orbit)\n"
-                       "[H] - Reset camera\n"
-                       "\n"
-                       "LOOK\n"
-                       "[Left] [Right] - Gap between cells\n"
-                       "[F] - Fullscreen\n"
-                       "[M] - Music on / off";
+                       "[H] - Reset camera";
+
+const char *HelpRight = "LOOK INSIDE\n"
+                        "[X] - X-ray view\n"
+                        "[C] - Section: off / cut / slice\n"
+                        "[Shift + C] - Section axis X / Y / Z\n"
+                        "[,] [.] - Move the section\n"
+                        "   (or [Alt + Wheel], [Shift] = faster)\n"
+                        "[Tab] - Show all / alive / dying\n"
+                        "\n"
+                        "LOOK\n"
+                        "[Left] [Right] - Gap between cells\n"
+                        "[F] - Fullscreen\n"
+                        "[M] - Music on / off";
 
 // "1234567" -> "1 234 567"
 std::string
@@ -125,7 +134,7 @@ FilterLabel (CellFilter filter)
 void
 DrawEnvironment ()
 {
-  DrawPlane ({ 0.0f, -0.01f, 0.0f }, { 600.0f, 600.0f }, { 12, 15, 22, 255 });
+  DrawPlane ({ 0.0f, -0.01f, 0.0f }, { 600.0f, 600.0f }, { 4, 5, 8, 255 });
 
   const float spacing = WorldSize / 8.0f;
   const int lines = 24;
@@ -133,14 +142,89 @@ DrawEnvironment ()
     {
       float d = i * spacing;
       float fade = 1.0f - std::fabs (static_cast<float> (i)) / (lines + 1);
-      Color c = { 30, 90, 110, static_cast<unsigned char> (110 * fade) };
+      Color c = { 10, 40, 55, static_cast<unsigned char> (200 * fade) };
       float extent = lines * spacing;
       DrawLine3D ({ d, 0.0f, -extent }, { d, 0.0f, extent }, c);
       DrawLine3D ({ -extent, 0.0f, d }, { extent, 0.0f, d }, c);
     }
 
   DrawCubeWiresV (GridCenter, { WorldSize, WorldSize, WorldSize },
-                  { 40, 140, 170, 160 });
+                  { 30, 110, 140, 255 });
+}
+
+// Point on a section plane: axis = plane normal, (u, v) = offsets inside the
+// plane from the grid corner
+Vector3
+SectionPoint (int axis, float coord, float u, float v)
+{
+  switch (axis)
+    {
+    case 0:
+      return { coord, GridOrigin.y + u, GridOrigin.z + v };
+    case 1:
+      return { GridOrigin.x + u, coord, GridOrigin.z + v };
+    default:
+      return { GridOrigin.x + u, GridOrigin.y + v, coord };
+    }
+}
+
+// Translucent scanner plane with a grid, drawn additively over the cells
+void
+DrawSectionPlane (int axis, float coord)
+{
+  const float lo = -WorldSize * 0.04f;
+  const float hi = WorldSize * 1.04f;
+  rlDrawRenderBatchActive ();
+  rlDisableBackfaceCulling ();
+  rlDisableDepthMask ();
+  BeginBlendMode (BLEND_ADDITIVE);
+
+  rlBegin (RL_QUADS);
+  rlColor4ub (6, 40, 55, 28);
+  for (Vector3 p : { SectionPoint (axis, coord, lo, lo),
+                     SectionPoint (axis, coord, hi, lo),
+                     SectionPoint (axis, coord, hi, hi),
+                     SectionPoint (axis, coord, lo, hi) })
+    {
+      rlVertex3f (p.x, p.y, p.z);
+    }
+  rlEnd ();
+
+  const Color grid{ 20, 110, 140, 60 };
+  for (int i = 0; i <= 8; i++)
+    {
+      float t = WorldSize * i / 8.0f;
+      DrawLine3D (SectionPoint (axis, coord, t, lo),
+                  SectionPoint (axis, coord, t, hi), grid);
+      DrawLine3D (SectionPoint (axis, coord, lo, t),
+                  SectionPoint (axis, coord, hi, t), grid);
+    }
+  const Color border{ 80, 220, 255, 255 };
+  Vector3 a = SectionPoint (axis, coord, lo, lo);
+  Vector3 b = SectionPoint (axis, coord, hi, lo);
+  Vector3 c = SectionPoint (axis, coord, hi, hi);
+  Vector3 d = SectionPoint (axis, coord, lo, hi);
+  DrawLine3D (a, b, border);
+  DrawLine3D (b, c, border);
+  DrawLine3D (c, d, border);
+  DrawLine3D (d, a, border);
+
+  EndBlendMode ();
+  rlEnableDepthMask ();
+  rlEnableBackfaceCulling ();
+}
+
+const char *
+SectionLabel (const Section &section)
+{
+  static char buffer[64];
+  if (section.mode == SectionMode::Off)
+    return "off";
+  const char axes[] = { 'X', 'Y', 'Z' };
+  std::snprintf (buffer, sizeof (buffer), "%s %c %d",
+                 section.mode == SectionMode::Cut ? "cut" : "slice",
+                 axes[section.axis], section.position);
+  return buffer;
 }
 
 // Developer options from the command line, mainly for automated screenshots
@@ -156,6 +240,11 @@ struct DevOptions
   bool fly = false;
   float zoom = 1.0f;
   bool showHelp = false;
+  bool xray = false;
+  float bloom = -1.0f;
+  int section = 0; // 1 = cut, 2 = slice
+  int sectionAxis = 0;
+  int sectionPos = -1;
 };
 
 DevOptions
@@ -182,6 +271,19 @@ ParseArguments (int argc, char **argv)
         o.mute = true;
       else if (arg == "--fly")
         o.fly = true;
+      else if (arg == "--xray")
+        o.xray = true;
+      else if (arg == "--bloom" && hasValue)
+        o.bloom = static_cast<float> (std::atof (argv[++i]));
+      else if (arg == "--section" && hasValue)
+        {
+          std::string mode = argv[++i];
+          o.section = mode == "cut" ? 1 : (mode == "slice" ? 2 : 0);
+        }
+      else if (arg == "--section-axis" && hasValue)
+        o.sectionAxis = std::atoi (argv[++i]);
+      else if (arg == "--section-pos" && hasValue)
+        o.sectionPos = std::atoi (argv[++i]);
       else if (arg == "--show-help")
         o.showHelp = true;
       else if (arg == "--zoom" && hasValue)
@@ -217,6 +319,8 @@ main (int argc, char **argv)
                                     Automaton::MaxSize);
   if (dev.gap >= 0.0f)
     settings.cellGap = std::clamp (dev.gap, 0.0f, 0.45f);
+  if (dev.bloom >= 0.0f)
+    settings.bloomStrength = dev.bloom;
 
   // ##################
   // # INICIALIZATION #
@@ -236,6 +340,7 @@ main (int argc, char **argv)
     }
   SetTargetFPS (settings.fps);
   SetExitKey (KEY_F10);
+  rlSetClipPlanes (0.03, 1000.0);
 
   // ---------- Audio ----------
   InitAudioDevice ();
@@ -285,6 +390,25 @@ main (int argc, char **argv)
   CellRenderParams renderParams;
   float cellGap = settings.cellGap;
   world.SetAllFaces (cellGap > 0.001f);
+  world.SetTransitions (settings.transitions);
+  bool xray = dev.xray;
+
+  Section section;
+  section.mode = static_cast<SectionMode> (dev.section);
+  section.axis = std::clamp (dev.sectionAxis, 0, 2);
+  section.position = dev.sectionPos >= 0 ? dev.sectionPos : world.Size () / 2;
+  world.SetSection (section);
+
+  PostProcess post;
+  if (!post.Load ("shaders"))
+    {
+      TraceLog (LOG_ERROR, "Failed to load the post processing shaders");
+    }
+  PostSettings postSettings;
+  postSettings.bloom = settings.bloomStrength > 0.0f;
+  postSettings.bloomStrength = settings.bloomStrength;
+  postSettings.exposure = settings.exposure;
+  postSettings.fxaa = settings.fxaa;
 
   CameraController camera;
   camera.Setup (GridCenter, WorldSize);
@@ -297,7 +421,7 @@ main (int argc, char **argv)
 
   // ---------- Help window ----------
   bool helpOpen = dev.showHelp;
-  Rectangle helpWindow{ 40, 60, 440, 640 };
+  Rectangle helpWindow{ 40, 60, 860, 470 };
   bool dragHelp = false;
   Vector2 dragOffset{};
 
@@ -413,6 +537,34 @@ main (int argc, char **argv)
           cells.SetPalette (presets[presetIndex].states);
           randomize (world);
         }
+      const bool shift = IsKeyDown (KEY_LEFT_SHIFT) || IsKeyDown (KEY_RIGHT_SHIFT);
+      const bool alt = IsKeyDown (KEY_LEFT_ALT) || IsKeyDown (KEY_RIGHT_ALT);
+      if (IsKeyPressed (KEY_X))
+        {
+          xray = !xray;
+        }
+      if (IsKeyPressed (KEY_C))
+        {
+          if (shift)
+            section.axis = (section.axis + 1) % 3;
+          else
+            section.mode = static_cast<SectionMode> (
+                (static_cast<int> (section.mode) + 1) % 3);
+        }
+      {
+        int move = 0;
+        int stepSize = shift ? 8 : 1;
+        if (IsKeyPressed (KEY_PERIOD) || IsKeyPressedRepeat (KEY_PERIOD))
+          move += stepSize;
+        if (IsKeyPressed (KEY_COMMA) || IsKeyPressedRepeat (KEY_COMMA))
+          move -= stepSize;
+        if (alt && !overHelp)
+          move += static_cast<int> (GetMouseWheelMove ()) * stepSize;
+        if (move != 0 && section.mode != SectionMode::Off)
+          section.position
+              = std::clamp (section.position + move, 0, world.Size () - 1);
+      }
+      world.SetSection (section);
       if (IsKeyPressed (KEY_TAB))
         {
           CellFilter next = world.Filter () == CellFilter::All
@@ -459,8 +611,34 @@ main (int argc, char **argv)
         }
 
       bool mouseForCamera = !overHelp && !dragHelp;
-      camera.Update (dt, mouseForCamera || camera.IsLooking (), true);
+      camera.Update (dt, mouseForCamera || camera.IsLooking (), true, !alt);
       renderParams.cellScale = 1.0f - cellGap;
+      renderParams.transition = world.TransitionProgress ();
+      renderParams.xray = xray ? settings.xrayStrength : 0.0f;
+      renderParams.time = static_cast<float> (GetTime ());
+
+      // World coordinates of the section planes
+      const Section &shown = world.GetSection ();
+      const float cellSize = cells.CellSize ();
+      const float axisOrigin = shown.axis == 0   ? GridOrigin.x
+                               : shown.axis == 1 ? GridOrigin.y
+                                                 : GridOrigin.z;
+      renderParams.sectionAxis = -1;
+      renderParams.sectionLow = -1e9f;
+      renderParams.sectionHigh = 1e9f;
+      if (shown.mode == SectionMode::Cut)
+        {
+          renderParams.sectionAxis = shown.axis;
+          renderParams.sectionHigh
+              = axisOrigin + (shown.position + 1) * cellSize;
+        }
+      else if (shown.mode == SectionMode::Slice)
+        {
+          renderParams.sectionAxis = shown.axis;
+          renderParams.sectionLow = axisOrigin + shown.position * cellSize;
+          renderParams.sectionHigh
+              = axisOrigin + (shown.position + shown.thickness) * cellSize;
+        }
 
       // ----------
       // 3. Drawing
@@ -468,13 +646,28 @@ main (int argc, char **argv)
 
       Camera3D view = camera.GetCamera ();
 
-      BeginDrawing ();
-      ClearBackground (Background);
+      post.Resize (static_cast<int> (GetRenderWidth () * settings.renderScale),
+                   static_cast<int> (GetRenderHeight () * settings.renderScale));
 
+      BeginDrawing ();
+      ClearBackground (BLACK);
+
+      // 3D scene into the HDR target
+      post.BeginScene (Background);
       BeginMode3D (view);
       DrawEnvironment ();
       cells.Draw (view.position, renderParams);
+      if (renderParams.sectionAxis >= 0)
+        {
+          if (shown.mode == SectionMode::Slice)
+            DrawSectionPlane (shown.axis, renderParams.sectionLow);
+          DrawSectionPlane (shown.axis, renderParams.sectionHigh);
+        }
       EndMode3D ();
+      post.EndScene ();
+
+      // Bloom, tone mapping, anti-aliasing -> screen
+      post.Present (postSettings);
 
       // Top bar
       const int screenWidth = GetScreenWidth ();
@@ -494,14 +687,15 @@ main (int argc, char **argv)
       char status[256];
       std::snprintf (
           status, sizeof (status),
-          "Rule: %s   |   Grid %d^3   |   Camera: %s%s   |   Showing %s   |"
-          "   Step %.1f ms   |   Faces %s",
+          "Rule: %s   |   Grid %d^3   |   Camera: %s%s   |   Showing %s%s"
+          "   |   Section: %s   |   Step %.1f ms   |   Faces %s",
           RuleLabel (world.GetRule ()).c_str (), world.Size (),
           camera.Mode () == ViewMode::Orbit ? "orbit" : "free flight",
           camera.AutoRotate () && camera.Mode () == ViewMode::Orbit
               ? " (auto)"
               : "",
-          FilterLabel (world.Filter ()), world.LastStepMs (),
+          FilterLabel (world.Filter ()), xray ? " (x-ray)" : "",
+          SectionLabel (shown), world.LastStepMs (),
           FormatCount (cells.FaceCount ()).c_str ());
       DrawRectangle (0, screenHeight - 26, screenWidth, 26,
                      Fade (BLACK, 0.55f));
@@ -510,7 +704,10 @@ main (int argc, char **argv)
       if (helpOpen)
         {
           helpOpen = !GuiWindowBox (helpWindow, "#193#Help");
-          DrawText (HelpText, static_cast<int> (helpWindow.x) + 12,
+          DrawText (HelpLeft, static_cast<int> (helpWindow.x) + 12,
+                    static_cast<int> (helpWindow.y) + 36, 20, DARKGRAY);
+          DrawText (HelpRight,
+                    static_cast<int> (helpWindow.x + helpWindow.width / 2) + 12,
                     static_cast<int> (helpWindow.y) + 36, 20, DARKGRAY);
         }
 
@@ -528,6 +725,7 @@ main (int argc, char **argv)
         break;
     }
 
+  post.Unload ();
   cells.Unload ();
   if (musicLoaded)
     UnloadMusicStream (music);
