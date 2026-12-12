@@ -119,6 +119,9 @@ public:
   void ExtractFaces (std::vector<FaceInstance> &out, const FaceQuery &query,
                      ThreadPool &pool, Emission *emission = nullptr) const;
 
+  // Raw cell states, index (z * size + y) * size + x
+  const std::vector<uint8_t> &Cells () const { return cells; }
+
   const AutomatonStats &Stats () const { return stats; }
   // Recount the statistics (after manual edits)
   void RecountStats (ThreadPool &pool);

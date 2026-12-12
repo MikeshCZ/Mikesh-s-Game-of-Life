@@ -1,6 +1,7 @@
 #include "world.hpp"
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <random>
 
 namespace
@@ -91,6 +92,7 @@ World::Launch ()
     auto start = std::chrono::steady_clock::now ();
     automaton.Step (ruleCopy, wrap, pool);
     automaton.ExtractFaces (jobFaces, jobQuery, pool, &jobEmission);
+    jobShown = automaton.Cells ();
     auto end = std::chrono::steady_clock::now ();
     jobMs = std::chrono::duration<float, std::milli> (end - start).count ();
   });
@@ -102,6 +104,7 @@ World::Collect ()
   job.get ();
   faces.swap (jobFaces);
   std::swap (emission, jobEmission);
+  shown.swap (jobShown);
   stats = automaton.Stats ();
   lastStepMs = jobMs;
   generation++;
@@ -127,6 +130,7 @@ World::Rebuild (PreviousState previous)
   FaceQuery rebuildQuery = query;
   rebuildQuery.previous = previous;
   automaton.ExtractFaces (faces, rebuildQuery, pool, &emission);
+  shown = automaton.Cells ();
   stats = automaton.Stats ();
   facesChanged = true;
   if (previous == PreviousState::Empty && transitions)
@@ -198,6 +202,180 @@ World::SetCell (int x, int y, int z, uint8_t state)
   Finish ();
   automaton.Set (x, y, z, state);
   Rebuild (PreviousState::Same);
+}
+
+void
+World::ApplyEdits (const std::vector<CellEdit> &edits)
+{
+  if (edits.empty ())
+    return;
+  Finish ();
+  for (const CellEdit &e : edits)
+    {
+      automaton.Set (e.x, e.y, e.z, e.state);
+    }
+  Rebuild (PreviousState::Same);
+}
+
+bool
+World::IsInside (int x, int y, int z) const
+{
+  const int n = automaton.Size ();
+  return x >= 0 && y >= 0 && z >= 0 && x < n && y < n && z < n;
+}
+
+uint8_t
+World::ShownState (int x, int y, int z) const
+{
+  if (!IsInside (x, y, z) || shown.empty ())
+    return 0;
+  const size_t n = static_cast<size_t> (automaton.Size ());
+  return shown[(z * n + y) * n + x];
+}
+
+bool
+World::IsShown (int x, int y, int z) const
+{
+  uint8_t s = ShownState (x, y, z);
+  switch (query.filter)
+    {
+    case CellFilter::AliveOnly:
+      if (s != 1)
+        return false;
+      break;
+    case CellFilter::DyingOnly:
+      if (s < 2)
+        return false;
+      break;
+    default:
+      if (s == 0)
+        return false;
+      break;
+    }
+  const Section &sec = query.section;
+  if (sec.mode == SectionMode::Off)
+    return true;
+  int c = sec.axis == 0 ? x : (sec.axis == 1 ? y : z);
+  if (sec.mode == SectionMode::Cut)
+    return c <= sec.position;
+  return c >= sec.position && c < sec.position + std::max (1, sec.thickness);
+}
+
+bool
+World::Raycast (Vector3 origin, Vector3 direction, float maxDistance,
+                CellHit &hit) const
+{
+  const float n = static_cast<float> (automaton.Size ());
+  const float o[3] = { origin.x, origin.y, origin.z };
+  float d[3] = { direction.x, direction.y, direction.z };
+  float len = std::sqrt (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+  if (len < 1e-6f)
+    return false;
+  for (float &c : d)
+    c /= len;
+
+  // Clip the ray against the grid box [0, n]^3
+  float tEnter = 0.0f;
+  float tExit = maxDistance;
+  for (int a = 0; a < 3; a++)
+    {
+      if (std::fabs (d[a]) < 1e-8f)
+        {
+          if (o[a] < 0.0f || o[a] > n)
+            return false;
+          continue;
+        }
+      float t0 = (0.0f - o[a]) / d[a];
+      float t1 = (n - o[a]) / d[a];
+      if (t0 > t1)
+        std::swap (t0, t1);
+      tEnter = std::max (tEnter, t0);
+      tExit = std::min (tExit, t1);
+    }
+  if (tEnter > tExit)
+    return false;
+
+  // Amanatides & Woo voxel traversal
+  float t = tEnter + 1e-4f;
+  int cell[3];
+  int step[3];
+  float tMax[3];
+  float tDelta[3];
+  for (int a = 0; a < 3; a++)
+    {
+      float p = o[a] + d[a] * t;
+      cell[a] = std::clamp (static_cast<int> (std::floor (p)), 0,
+                            automaton.Size () - 1);
+      step[a] = d[a] > 0.0f ? 1 : (d[a] < 0.0f ? -1 : 0);
+      if (step[a] != 0)
+        {
+          float boundary = static_cast<float> (cell[a] + (step[a] > 0 ? 1 : 0));
+          tMax[a] = (boundary - o[a]) / d[a];
+          tDelta[a] = std::fabs (1.0f / d[a]);
+        }
+      else
+        {
+          tMax[a] = 1e30f;
+          tDelta[a] = 1e30f;
+        }
+    }
+
+  // Face we entered the first cell through (the side of the grid box)
+  int normal[3] = { 0, 0, 0 };
+  {
+    int entryAxis = 0;
+    float best = -1e30f;
+    for (int a = 0; a < 3; a++)
+      {
+        if (std::fabs (d[a]) < 1e-8f)
+          continue;
+        float t0 = ((d[a] > 0.0f ? 0.0f : n) - o[a]) / d[a];
+        if (t0 > best)
+          {
+            best = t0;
+            entryAxis = a;
+          }
+      }
+    normal[entryAxis] = -step[entryAxis];
+  }
+
+  // The cell in front of the entry face (outside the grid)
+  int previous[3] = { cell[0] + normal[0], cell[1] + normal[1],
+                      cell[2] + normal[2] };
+
+  const int maxSteps = automaton.Size () * 3 + 3;
+  for (int i = 0; i < maxSteps; i++)
+    {
+      if (IsShown (cell[0], cell[1], cell[2]))
+        {
+          for (int a = 0; a < 3; a++)
+            {
+              hit.cell[a] = cell[a];
+              hit.previous[a] = previous[a];
+              hit.normal[a] = normal[a];
+            }
+          hit.distance = t;
+          return true;
+        }
+      // Advance to the next cell
+      int axis = 0;
+      if (tMax[1] < tMax[axis])
+        axis = 1;
+      if (tMax[2] < tMax[axis])
+        axis = 2;
+      t = tMax[axis];
+      if (t > tExit)
+        return false;
+      for (int a = 0; a < 3; a++)
+        previous[a] = cell[a];
+      cell[axis] += step[axis];
+      tMax[axis] += tDelta[axis];
+      normal[0] = normal[1] = normal[2] = 0;
+      normal[axis] = -step[axis];
+      if (cell[axis] < 0 || cell[axis] >= automaton.Size ())
+        return false;
+    }
+  return false;
 }
 
 void

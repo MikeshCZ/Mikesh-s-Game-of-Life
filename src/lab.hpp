@@ -45,6 +45,8 @@ public:
   void Draw (const LabFrame &frame);
 
   const std::vector<LabLight> &Lights () const { return lights; }
+  // Brightness of the lab's own lights (1 = default)
+  void SetLightStrength (float strength);
 
   // Inner bounds of the hall (for keeping the camera inside)
   Vector3 BoundsMin () const { return boundsMin; }
@@ -56,6 +58,7 @@ private:
   Material material{};
   Shader shader{};
   std::vector<LabLight> lights;
+  std::vector<Vector3> baseLightColors; // at strength 1
   Vector3 boundsMin{};
   Vector3 boundsMax{};
 

@@ -4,7 +4,24 @@
 #include "thread_pool.hpp"
 #include <cstdint>
 #include <future>
+#include <raylib.h>
 #include <vector>
+
+// One manual change of a cell
+struct CellEdit
+{
+  int x, y, z;
+  uint8_t state;
+};
+
+// Result of shooting a ray into the grid
+struct CellHit
+{
+  int cell[3];     // first visible cell along the ray
+  int previous[3]; // the cell just before it (where a new cell would go)
+  int normal[3];   // face of `cell` the ray entered through
+  float distance;  // along the ray, in cells
+};
 
 // Owns the automaton and runs generations in the background, so rendering
 // stays smooth even with large grids. Also keeps the list of visible faces
@@ -31,6 +48,18 @@ public:
   void Clear ();
   void Randomize (float coreFraction, float density);
   void SetCell (int x, int y, int z, uint8_t state);
+  // Apply many edits with a single rebuild of the faces
+  void ApplyEdits (const std::vector<CellEdit> &edits);
+
+  // --- Reading the shown generation (safe while the next one is computed)
+  uint8_t ShownState (int x, int y, int z) const;
+  bool IsInside (int x, int y, int z) const;
+  // Would a cell at this position be visible (state, filter and section)?
+  bool IsShown (int x, int y, int z) const;
+  // Ray in grid coordinates (1 unit = 1 cell, origin at the grid corner).
+  // Finds the first shown cell within maxDistance cells.
+  bool Raycast (Vector3 origin, Vector3 direction, float maxDistance,
+                CellHit &hit) const;
 
   void SetRule (const Rule &rule);
   const Rule &GetRule () const { return rule; }
@@ -96,5 +125,7 @@ private:
   std::vector<FaceInstance> jobFaces; // written by the job
   Emission emission;                  // light of the shown faces
   Emission jobEmission;               // written by the job
+  std::vector<uint8_t> shown;         // copy of the shown generation
+  std::vector<uint8_t> jobShown;      // written by the job
   bool facesChanged = true;
 };

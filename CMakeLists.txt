@@ -47,14 +47,16 @@ set(SOURCES
     src/automaton.cpp
     src/camera_controller.cpp
     src/cell_lights.cpp
+    src/cell_painter.cpp
     src/cell_renderer.cpp
     src/intro.cpp
     src/lab.cpp
     src/post_process.cpp
     src/rules.cpp
     src/settings.cpp
-    src/raygui_impl.cpp
+    src/raygui_impl.c
     src/thread_pool.cpp
+    src/ui.cpp
     src/world.cpp
 )
 
@@ -62,6 +64,7 @@ set(HEADERS
     src/automaton.hpp
     src/camera_controller.hpp
     src/cell_lights.hpp
+    src/cell_painter.hpp
     src/cell_renderer.hpp
     src/intro.hpp
     src/lab.hpp
@@ -69,6 +72,7 @@ set(HEADERS
     src/rules.hpp
     src/settings.hpp
     src/thread_pool.hpp
+    src/ui.hpp
     src/world.hpp
     ext/raygui-4.0/src/raygui.h
 )
@@ -90,8 +94,8 @@ if(NOT MSVC)
 endif()
 
 # Third party code: no warnings
-set_source_files_properties(src/raygui_impl.cpp PROPERTIES COMPILE_OPTIONS
-    "$<IF:$<CXX_COMPILER_ID:MSVC>,/W0,-w>")
+set_source_files_properties(src/raygui_impl.c PROPERTIES COMPILE_OPTIONS
+    "$<IF:$<C_COMPILER_ID:MSVC>,/W0,-w>")
 
 # Copy runtime data (music, shaders) next to the executable
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD

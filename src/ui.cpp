@@ -1,0 +1,767 @@
+#include "ui.hpp"
+#include "camera_controller.hpp"
+#include "world.hpp"
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+#include "../ext/raygui-4.0/src/raygui.h"
+
+namespace
+{
+const float Speeds[] = { 0.5f, 1, 2, 3, 5, 8, 10, 15, 20, 30, 45, 60, 0 };
+constexpr int SpeedCount = sizeof (Speeds) / sizeof (Speeds[0]);
+
+const char *GameName = "MIKESH'S GAME OF LIFE 3D";
+
+const char *HelpLeft[] = {
+  "[F1]  Show / close this help",
+  "[ESC]  Control panel",
+  "[F10]  Exit the game",
+  "",
+  "SIMULATION",
+  "[SPACE]  Start / stop",
+  "[N]  One generation (when paused)",
+  "[ENTER]  Random fill / clear",
+  "[UP] [DOWN]  Simulation speed",
+  "[ [ ] or [ ] ]  Previous / next rule",
+  "",
+  "DRAWING CELLS",
+  "[LEFT MOUSE]  Add cells",
+  "[SHIFT + LEFT MOUSE]  Remove cells",
+  "  drag to paint along a plane,",
+  "  empty space: section or middle plane",
+};
+
+const char *HelpRight[] = {
+  "CAMERA",
+  "[V]  Orbit / free flight",
+  "[RIGHT MOUSE]  Look around / rotate",
+  "[MIDDLE MOUSE]  Pan (orbit)",
+  "[WHEEL]  Zoom / flight speed",
+  "[W A S D]  Fly, [E] [Q] up / down",
+  "[SHIFT] / [CTRL]  Faster / slower",
+  "[O]  Auto rotation, [H] reset view",
+  "",
+  "LOOK INSIDE",
+  "[X]  X-ray view",
+  "[C]  Section off / cut / slice",
+  "[SHIFT + C]  Section axis",
+  "[,] [.]  Move section (ALT + WHEEL)",
+  "[TAB]  Show all / alive / dying",
+  "",
+  "[LEFT] [RIGHT]  Gap between cells",
+  "[F]  Fullscreen,  [M]  Music",
+};
+
+Color
+StyleColor (int property)
+{
+  return GetColor (static_cast<unsigned int> (GuiGetStyle (DEFAULT, property)));
+}
+
+const char *
+FilterName (CellFilter filter)
+{
+  switch (filter)
+    {
+    case CellFilter::AliveOnly:
+      return "ALIVE ONLY";
+    case CellFilter::DyingOnly:
+      return "DYING ONLY";
+    default:
+      return "ALL CELLS";
+    }
+}
+
+std::string
+SectionName (const Section &s)
+{
+  if (s.mode == SectionMode::Off)
+    return "OFF";
+  const char axes[] = { 'X', 'Y', 'Z' };
+  return std::string (s.mode == SectionMode::Cut ? "CUT " : "SLICE ")
+         + axes[std::clamp (s.axis, 0, 2)] + " " + std::to_string (s.position);
+}
+}
+
+int
+SpeedStepCount ()
+{
+  return SpeedCount;
+}
+
+float
+SpeedStep (int index)
+{
+  return Speeds[std::clamp (index, 0, SpeedCount - 1)];
+}
+
+int
+ClosestSpeedStep (float speed)
+{
+  int best = 0;
+  for (int i = 0; i < SpeedCount; i++)
+    {
+      if (std::fabs (Speeds[i] - speed) < std::fabs (Speeds[best] - speed))
+        best = i;
+    }
+  return best;
+}
+
+std::string
+FormatSpeed (float speed)
+{
+  if (speed <= 0.0f)
+    return "MAX";
+  char buffer[32];
+  std::snprintf (buffer, sizeof (buffer), speed < 1.0f ? "%.1f" : "%.0f",
+                 speed);
+  return std::string (buffer) + " GEN/S";
+}
+
+std::string
+FormatCount (size_t value)
+{
+  std::string digits = std::to_string (value);
+  std::string out;
+  int counter = 0;
+  for (int i = static_cast<int> (digits.size ()) - 1; i >= 0; i--)
+    {
+      out.insert (out.begin (), digits[i]);
+      if (++counter % 3 == 0 && i > 0)
+        out.insert (out.begin (), ' ');
+    }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+
+void
+Ui::Init ()
+{
+  LoadGuiTheme ();
+  font = GuiGetFont ();
+  presetItems.clear ();
+  for (const Rule &p : RulePresets ())
+    {
+      presetItems += p.name + ";";
+    }
+  presetItems += "Custom";
+}
+
+void
+Ui::Text (const std::string &text, float x, float y, Color color) const
+{
+  DrawTextEx (font, text.c_str (), { x, y },
+              static_cast<float> (GuiGetStyle (DEFAULT, TEXT_SIZE)), 1.0f,
+              color);
+}
+
+float
+Ui::TextWidth (const std::string &text) const
+{
+  return MeasureTextEx (font, text.c_str (),
+                        static_cast<float> (GuiGetStyle (DEFAULT, TEXT_SIZE)),
+                        1.0f)
+      .x;
+}
+
+Rectangle
+Ui::PanelBounds () const
+{
+  float height = std::min (680.0f, static_cast<float> (GetScreenHeight ()) - 72.0f);
+  return { 10.0f, 36.0f, 380.0f, std::max (height, 300.0f) };
+}
+
+bool
+Ui::WantsMouse (Vector2 mouse, const UiState &state) const
+{
+  if (dragHelp)
+    return true;
+  if (state.menuOpen && CheckCollisionPointRec (mouse, PanelBounds ()))
+    return true;
+  if (state.helpOpen && CheckCollisionPointRec (mouse, helpBounds))
+    return true;
+  return false;
+}
+
+bool
+Ui::IsTyping () const
+{
+  return ruleTextEdit || statesEdit;
+}
+
+void
+Ui::Draw (UiState &state, Settings &settings, const UiInfo &info,
+          UiActions &actions)
+{
+  if (state.messageTime > 0.0f)
+    state.messageTime -= GetFrameTime ();
+
+  DrawHud (state, info);
+  if (state.menuOpen)
+    {
+      DrawPanel (state, settings, info, actions);
+    }
+  else
+    {
+      presetEdit = ruleTextEdit = statesEdit = false;
+    }
+  if (state.helpOpen)
+    {
+      DrawHelp (state);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// HUD
+// ---------------------------------------------------------------------------
+
+void
+Ui::DrawHud (const UiState &state, const UiInfo &info)
+{
+  const float w = static_cast<float> (GetScreenWidth ());
+  const float h = static_cast<float> (GetScreenHeight ());
+  const Color background = Fade (StyleColor (BACKGROUND_COLOR), 0.82f);
+  const Color line = StyleColor (BORDER_COLOR_NORMAL);
+  const Color text = StyleColor (TEXT_COLOR_NORMAL);
+  const Color bright = StyleColor (TEXT_COLOR_FOCUSED);
+  const Color accent = StyleColor (TEXT_COLOR_PRESSED);
+  const World &world = *info.world;
+
+  // Top bar
+  DrawRectangle (0, 0, static_cast<int> (w), 28, background);
+  DrawLine (0, 28, static_cast<int> (w), 28, line);
+  float x = 10.0f;
+  Text (GameName, x, 7, bright);
+  x += TextWidth (GameName) + 24.0f;
+  Text (world.IsRunning () ? "RUNNING" : "PAUSED", x, 7,
+        world.IsRunning () ? bright : accent);
+  x += 90.0f;
+  std::string stats = "GEN " + std::to_string (world.Generation ()) + "   ALIVE "
+                      + FormatCount (world.Stats ().alive) + "   DYING "
+                      + FormatCount (world.Stats ().dying) + "   "
+                      + FormatSpeed (SpeedStep (state.speedStep));
+  Text (stats, x, 7, text);
+  std::string right = "ESC MENU   F1 HELP   " + std::to_string (GetFPS ()) + " FPS";
+  Text (right, w - TextWidth (right) - 10.0f, 7, text);
+
+  // Bottom bar
+  DrawRectangle (0, static_cast<int> (h) - 24, static_cast<int> (w), 24,
+                 background);
+  DrawLine (0, static_cast<int> (h) - 24, static_cast<int> (w),
+            static_cast<int> (h) - 24, line);
+  const Rule &rule = world.GetRule ();
+  std::string ruleName = rule.name.empty () ? std::string ("CUSTOM") : rule.name;
+  for (char &c : ruleName)
+    c = static_cast<char> (std::toupper (static_cast<unsigned char> (c)));
+  char status[320];
+  std::snprintf (status, sizeof (status),
+                 "RULE %s  %s   |   GRID %d^3   |   CAMERA %s%s   |   %s%s   |"
+                 "   SECTION %s   |   STEP %.1f MS   |   FACES %s",
+                 ruleName.c_str (), rule.ToString ().c_str (), world.Size (),
+                 info.camera->Mode () == ViewMode::Orbit ? "ORBIT" : "FLIGHT",
+                 info.camera->AutoRotate ()
+                         && info.camera->Mode () == ViewMode::Orbit
+                     ? " (AUTO)"
+                     : "",
+                 FilterName (world.Filter ()), state.xray ? " X-RAY" : "",
+                 SectionName (world.GetSection ()).c_str (),
+                 world.LastStepMs (), FormatCount (info.faceCount).c_str ());
+  Text (status, 10, h - 18, text);
+}
+
+// ---------------------------------------------------------------------------
+// Help window
+// ---------------------------------------------------------------------------
+
+void
+Ui::DrawHelp (UiState &state)
+{
+  Vector2 mouse = GetMousePosition ();
+  if (!dragHelp && IsMouseButtonPressed (MOUSE_BUTTON_LEFT)
+      && CheckCollisionPointRec (mouse, { helpBounds.x, helpBounds.y,
+                                          helpBounds.width - 30, 24 }))
+    {
+      dragHelp = true;
+      dragOffset = { mouse.x - helpBounds.x, mouse.y - helpBounds.y };
+    }
+  if (dragHelp)
+    {
+      helpBounds.x = mouse.x - dragOffset.x;
+      helpBounds.y = mouse.y - dragOffset.y;
+      if (!IsMouseButtonDown (MOUSE_BUTTON_LEFT))
+        dragHelp = false;
+    }
+
+  if (GuiWindowBox (helpBounds, "#193#HELP"))
+    {
+      state.helpOpen = false;
+    }
+  const Color text = StyleColor (TEXT_COLOR_NORMAL);
+  const Color title = StyleColor (TEXT_COLOR_FOCUSED);
+  auto column = [&] (const char *const *lines, size_t count, float x) {
+    float y = helpBounds.y + 38.0f;
+    for (size_t i = 0; i < count; i++)
+      {
+        const char *line = lines[i];
+        bool heading = line[0] != '[' && line[0] != ' ' && line[0] != '\0';
+        Text (line, x, y, heading ? title : text);
+        y += 23.0f;
+      }
+  };
+  column (HelpLeft, sizeof (HelpLeft) / sizeof (HelpLeft[0]),
+          helpBounds.x + 16.0f);
+  column (HelpRight, sizeof (HelpRight) / sizeof (HelpRight[0]),
+          helpBounds.x + helpBounds.width / 2.0f + 8.0f);
+}
+
+// ---------------------------------------------------------------------------
+// Control panel
+// ---------------------------------------------------------------------------
+
+void
+Ui::Heading (Layout &l, const char *title)
+{
+  l.y += 4.0f;
+  GuiLine ({ l.x, l.y, l.w, 16 }, title);
+  l.y += 22.0f;
+}
+
+bool
+Ui::SliderRow (Layout &l, const char *label, float *value, float min,
+               float max, const std::string &valueText)
+{
+  Rectangle r = l.Row (22.0f);
+  const float labelWidth = 118.0f;
+  const float valueWidth = 78.0f;
+  GuiLabel ({ r.x, r.y, labelWidth, r.height }, label);
+  float before = *value;
+  GuiSlider ({ r.x + labelWidth, r.y + 3, r.width - labelWidth - valueWidth,
+               r.height - 6 },
+             nullptr, valueText.c_str (), value, min, max);
+  return *value != before;
+}
+
+void
+Ui::DrawPanel (UiState &state, Settings &settings, const UiInfo &info,
+               UiActions &actions)
+{
+  Rectangle panel = PanelBounds ();
+  if (GuiWindowBox (panel, "#141#CONTROL PANEL"))
+    {
+      state.menuOpen = false;
+    }
+
+  Layout l{ panel.x + 12.0f, panel.y + 36.0f, panel.width - 24.0f };
+
+  // Tabs
+  const float padding = 4.0f;
+  GuiSetStyle (TOGGLE, GROUP_PADDING, static_cast<int> (padding));
+  float tabWidth = (l.w - 3.0f * padding) / 4.0f;
+  int tab = state.tab;
+  GuiToggleGroup ({ l.x, l.y, tabWidth, 26 }, "SIM;RULE;VIEW;GFX", &tab);
+  if (tab != state.tab)
+    {
+      presetEdit = ruleTextEdit = statesEdit = false;
+      state.tab = tab;
+    }
+  l.y += 38.0f;
+
+  switch (state.tab)
+    {
+    case 0:
+      DrawSimTab (l, state, info, actions);
+      break;
+    case 1:
+      DrawRuleTab (l, state, settings, actions);
+      break;
+    case 2:
+      DrawViewTab (l, state, settings, info, actions);
+      break;
+    default:
+      DrawGfxTab (l, state, settings, actions);
+      break;
+    }
+
+  if (state.messageTime > 0.0f && !state.message.empty ())
+    {
+      Text (state.message, panel.x + 12.0f, panel.y + panel.height - 24.0f,
+            StyleColor (TEXT_COLOR_PRESSED));
+    }
+}
+
+void
+Ui::DrawSimTab (Layout &l, UiState &state, const UiInfo &info,
+                UiActions &actions)
+{
+  const World &world = *info.world;
+  const float half = (l.w - 8.0f) / 2.0f;
+
+  Rectangle r = l.Row (30.0f);
+  if (GuiButton ({ r.x, r.y, half, r.height },
+                 world.IsRunning () ? "#132#PAUSE" : "#131#START"))
+    actions.toggleRun = true;
+  if (GuiButton ({ r.x + half + 8.0f, r.y, half, r.height }, "#134#STEP"))
+    actions.step = true;
+  r = l.Row (30.0f);
+  if (GuiButton ({ r.x, r.y, half, r.height }, "#62#RANDOM FILL"))
+    actions.randomize = true;
+  if (GuiButton ({ r.x + half + 8.0f, r.y, half, r.height }, "#143#CLEAR"))
+    actions.clear = true;
+
+  float speed = static_cast<float> (state.speedStep);
+  if (SliderRow (l, "SPEED", &speed, 0.0f,
+                 static_cast<float> (SpeedStepCount () - 1),
+                 FormatSpeed (SpeedStep (state.speedStep))))
+    {
+      state.speedStep = static_cast<int> (std::lround (speed));
+    }
+
+  Heading (l, "RANDOM FILL");
+  char text[32];
+  std::snprintf (text, sizeof (text), "%.0f %%", state.fillCore * 100.0f);
+  SliderRow (l, "CORE SIZE", &state.fillCore, 0.02f, 1.0f, text);
+  std::snprintf (text, sizeof (text), "%.0f %%", state.fillDensity * 100.0f);
+  SliderRow (l, "DENSITY", &state.fillDensity, 0.0f, 1.0f, text);
+
+  Heading (l, "GRID");
+  float size = static_cast<float> (state.gridSize);
+  std::snprintf (text, sizeof (text), "%d^3", state.gridSize);
+  if (SliderRow (l, "SIZE", &size, 16.0f, 256.0f, text))
+    {
+      state.gridSize = std::clamp (static_cast<int> (std::lround (size / 16.0f)) * 16,
+                                   Automaton::MinSize, Automaton::MaxSize);
+    }
+  r = l.Row (28.0f);
+  if (state.gridSize == world.Size ())
+    GuiDisable ();
+  std::string apply = "#211#APPLY " + std::to_string (state.gridSize)
+                      + "^3 (RESTARTS)";
+  if (GuiButton (r, apply.c_str ()))
+    actions.applyGridSize = true;
+  GuiEnable ();
+
+  Heading (l, "STATISTICS");
+  const Color text1 = StyleColor (TEXT_COLOR_NORMAL);
+  const Color text2 = StyleColor (TEXT_COLOR_FOCUSED);
+  auto statRow = [&] (const char *name, const std::string &value) {
+    Rectangle row = l.Row (18.0f, 4.0f);
+    Text (name, row.x, row.y + 2, text1);
+    Text (value, row.x + row.width - TextWidth (value), row.y + 2, text2);
+  };
+  statRow ("GENERATION", std::to_string (world.Generation ()));
+  statRow ("ALIVE CELLS", FormatCount (world.Stats ().alive));
+  statRow ("DYING CELLS", FormatCount (world.Stats ().dying));
+  char ms[32];
+  std::snprintf (ms, sizeof (ms), "%.1f MS", world.LastStepMs ());
+  statRow ("GENERATION TIME", ms);
+  statRow ("VISIBLE FACES", FormatCount (info.faceCount));
+  statRow ("FRAMES PER SECOND", std::to_string (GetFPS ()));
+}
+
+void
+Ui::RuleChanged (UiState &state, UiActions &actions)
+{
+  int preset = FindPreset (state.rule);
+  if (preset >= 0)
+    {
+      // Keep the preset's name and recommended fill
+      Rule named = RulePresets ()[preset];
+      state.rule.name = named.name;
+      state.rule.seedCore = named.seedCore;
+      state.rule.seedDensity = named.seedDensity;
+    }
+  else
+    {
+      state.rule.name.clear ();
+      state.rule.seedCore = state.rule.seedDensity = 0.0f;
+    }
+  state.presetIndex = preset;
+  actions.ruleChanged = true;
+}
+
+void
+Ui::DrawRuleTab (Layout &l, UiState &state, Settings &settings,
+                 UiActions &actions)
+{
+  const int presetCount = static_cast<int> (RulePresets ().size ());
+  // An open dropdown covers the controls below it
+  if (presetEdit)
+    GuiLock ();
+
+  GuiLabel (l.Row (16.0f, 2.0f), "PRESET");
+  Rectangle presetRow = l.Row (26.0f);
+
+  GuiLabel (l.Row (16.0f, 2.0f), "RULE  SURVIVE / BORN / STATES / NEIGHBOURS");
+  Rectangle r = l.Row (26.0f);
+  if (!ruleTextEdit)
+    {
+      std::snprintf (ruleText, sizeof (ruleText), "%s",
+                     state.rule.ToString ().c_str ());
+    }
+  bool applyText = false;
+  if (GuiTextBox ({ r.x, r.y, r.width - 84.0f, r.height }, ruleText,
+                  sizeof (ruleText) - 1, ruleTextEdit))
+    {
+      if (ruleTextEdit)
+        applyText = true; // Enter or click outside
+      ruleTextEdit = !ruleTextEdit;
+    }
+  if (GuiButton ({ r.x + r.width - 78.0f, r.y, 78.0f, r.height }, "APPLY"))
+    {
+      applyText = true;
+      ruleTextEdit = false;
+    }
+  if (applyText)
+    {
+      Rule parsed = state.rule;
+      if (Rule::Parse (ruleText, parsed))
+        {
+          state.rule = parsed;
+          ruleTextError = false;
+          RuleChanged (state, actions);
+        }
+      else
+        {
+          ruleTextError = true;
+        }
+    }
+  if (ruleTextError)
+    {
+      Text ("INVALID RULE, E.G. 4/4/5/M OR 2,6,9/4,6,8-9/10/M", l.x, l.y,
+            StyleColor (TEXT_COLOR_PRESSED));
+      l.y += 20.0f;
+    }
+
+  // Neighbour count toggles
+  const bool vonNeumann = state.rule.neighbourhood == Neighbourhood::VonNeumann;
+  auto countGrid = [&] (const char *title, uint32_t &mask) {
+    Heading (l, title);
+    const int perRow = 9;
+    const float gap = 3.0f;
+    const float cell = (l.w - gap * (perRow - 1)) / perRow;
+    bool changed = false;
+    for (int i = 0; i <= Rule::MaxNeighbours; i++)
+      {
+        int row = i / perRow;
+        int col = i % perRow;
+        Rectangle b{ l.x + col * (cell + gap), l.y + row * (22.0f + gap), cell,
+                     22.0f };
+        bool active = (mask >> i) & 1u;
+        bool before = active;
+        if (vonNeumann && i > 6)
+          GuiDisable ();
+        GuiToggle (b, std::to_string (i).c_str (), &active);
+        GuiEnable ();
+        if (active != before)
+          {
+            mask = active ? (mask | (1u << i)) : (mask & ~(1u << i));
+            changed = true;
+          }
+      }
+    l.y += 3.0f * (22.0f + gap) + 2.0f;
+    return changed;
+  };
+  bool changed = countGrid ("SURVIVE WITH N ALIVE NEIGHBOURS", state.rule.survive);
+  changed |= countGrid ("BORN WITH N ALIVE NEIGHBOURS", state.rule.born);
+
+  Heading (l, "STATES AND NEIGHBOURHOOD");
+  r = l.Row (24.0f);
+  GuiLabel ({ r.x, r.y, 118.0f, r.height }, "STATES");
+  int states = state.rule.states;
+  if (GuiSpinner ({ r.x + 118.0f, r.y, 140.0f, r.height }, nullptr, &states, 2,
+                  Rule::MaxStates, statesEdit))
+    {
+      statesEdit = !statesEdit;
+    }
+  if (states != state.rule.states)
+    {
+      state.rule.states = std::clamp (states, 2, Rule::MaxStates);
+      changed = true;
+    }
+  r = l.Row (24.0f);
+  int hood = vonNeumann ? 1 : 0;
+  float hoodWidth = (r.width - 4.0f) / 2.0f;
+  GuiToggleGroup ({ r.x, r.y, hoodWidth, r.height }, "MOORE (26);VON NEUMANN (6)",
+                  &hood);
+  if (hood != (vonNeumann ? 1 : 0))
+    {
+      state.rule.neighbourhood
+          = hood == 1 ? Neighbourhood::VonNeumann : Neighbourhood::Moore;
+      if (hood == 1)
+        {
+          state.rule.survive &= 0x7Fu;
+          state.rule.born &= 0x7Fu;
+        }
+      changed = true;
+    }
+  if (changed)
+    {
+      ruleTextError = false;
+      RuleChanged (state, actions);
+    }
+  r = l.Row (22.0f);
+  GuiCheckBox ({ r.x, r.y + 3, 16, 16 }, "WRAP AROUND EDGES (TORUS)",
+               &settings.wrapEdges);
+
+  r = l.Row (30.0f);
+  const float half = (r.width - 8.0f) / 2.0f;
+  if (GuiButton ({ r.x, r.y, half, r.height }, "#62#RANDOM FILL"))
+    actions.randomize = true;
+  if (GuiButton ({ r.x + half + 8.0f, r.y, half, r.height }, "#143#CLEAR"))
+    actions.clear = true;
+
+  // The dropdown last, so its list is drawn over the other controls
+  GuiUnlock ();
+  int active = state.presetIndex >= 0 ? state.presetIndex : presetCount;
+  int before = active;
+  if (GuiDropdownBox (presetRow, presetItems.c_str (), &active, presetEdit))
+    {
+      presetEdit = !presetEdit;
+    }
+  if (active != before && active < presetCount)
+    {
+      state.presetIndex = active;
+      actions.presetChosen = true;
+    }
+}
+
+void
+Ui::DrawViewTab (Layout &l, UiState &state, Settings &settings,
+                 const UiInfo &info, UiActions &actions)
+{
+  const World &world = *info.world;
+  const CameraController &camera = *info.camera;
+
+  Heading (l, "CAMERA");
+  Rectangle r = l.Row (24.0f);
+  int mode = camera.Mode () == ViewMode::Orbit ? 0 : 1;
+  int modeBefore = mode;
+  GuiToggleGroup ({ r.x, r.y, (r.width - 4.0f) / 2.0f, r.height },
+                  "ORBIT;FREE FLIGHT", &mode);
+  if (mode != modeBefore)
+    actions.cameraMode = true;
+  r = l.Row (24.0f);
+  bool autoRotate = camera.AutoRotate ();
+  GuiCheckBox ({ r.x, r.y + 4, 16, 16 }, "AUTO ROTATE", &autoRotate);
+  if (autoRotate != camera.AutoRotate ())
+    actions.autoRotate = true;
+  if (GuiButton ({ r.x + r.width - 140.0f, r.y, 140.0f, r.height },
+                 "#211#RESET VIEW"))
+    actions.resetCamera = true;
+
+  Heading (l, "SHOW");
+  r = l.Row (24.0f);
+  int filter = static_cast<int> (state.filter);
+  GuiToggleGroup ({ r.x, r.y, (r.width - 8.0f) / 3.0f, r.height },
+                  "ALL;ALIVE;DYING", &filter);
+  if (filter != static_cast<int> (state.filter))
+    {
+      state.filter = static_cast<CellFilter> (filter);
+      actions.filterChanged = true;
+    }
+  r = l.Row (24.0f);
+  GuiCheckBox ({ r.x, r.y + 4, 16, 16 }, "X-RAY", &state.xray);
+  char text[32];
+  std::snprintf (text, sizeof (text), "%.2f", settings.xrayStrength);
+  SliderRow (l, "X-RAY GLOW", &settings.xrayStrength, 0.05f, 1.5f, text);
+
+  Heading (l, "SECTION");
+  r = l.Row (24.0f);
+  int sectionMode = static_cast<int> (state.section.mode);
+  GuiToggleGroup ({ r.x, r.y, (r.width - 8.0f) / 3.0f, r.height },
+                  "OFF;CUT;SLICE", &sectionMode);
+  r = l.Row (24.0f);
+  int axis = state.section.axis;
+  GuiToggleGroup ({ r.x, r.y, (r.width - 8.0f) / 3.0f, r.height },
+                  "X AXIS;Y AXIS;Z AXIS", &axis);
+  float position = static_cast<float> (state.section.position);
+  SliderRow (l, "POSITION", &position, 0.0f,
+             static_cast<float> (world.Size () - 1),
+             std::to_string (state.section.position));
+  float thickness = static_cast<float> (state.section.thickness);
+  SliderRow (l, "SLICE LAYERS", &thickness, 1.0f, 16.0f,
+             std::to_string (state.section.thickness));
+
+  Section next = state.section;
+  next.mode = static_cast<SectionMode> (sectionMode);
+  next.axis = axis;
+  next.position = std::clamp (static_cast<int> (std::lround (position)), 0,
+                              world.Size () - 1);
+  next.thickness = std::clamp (static_cast<int> (std::lround (thickness)), 1, 16);
+  if (next.mode != state.section.mode || next.axis != state.section.axis
+      || next.position != state.section.position
+      || next.thickness != state.section.thickness)
+    {
+      state.section = next;
+      actions.sectionChanged = true;
+    }
+
+  Heading (l, "CELLS");
+  std::snprintf (text, sizeof (text), "%.0f %%", settings.cellGap * 100.0f);
+  if (SliderRow (l, "GAP", &settings.cellGap, 0.0f, 0.45f, text))
+    {
+      if (settings.cellGap < 0.01f)
+        settings.cellGap = 0.0f;
+      actions.gapChanged = true;
+    }
+}
+
+void
+Ui::DrawGfxTab (Layout &l, UiState &state, Settings &settings,
+                UiActions &actions)
+{
+  char text[32];
+  Heading (l, "LIGHT");
+  std::snprintf (text, sizeof (text), "%.2f", settings.bloomStrength);
+  SliderRow (l, "BLOOM", &settings.bloomStrength, 0.0f, 0.5f, text);
+  std::snprintf (text, sizeof (text), "%.2f", settings.exposure);
+  SliderRow (l, "EXPOSURE", &settings.exposure, 0.2f, 4.0f, text);
+  std::snprintf (text, sizeof (text), "%.1f", settings.cellLightStrength);
+  if (SliderRow (l, "CELL LIGHT", &settings.cellLightStrength, 0.0f, 5.0f, text))
+    actions.cellLightChanged = true;
+  std::snprintf (text, sizeof (text), "%.1f", settings.labLightStrength);
+  if (SliderRow (l, "LAB LIGHT", &settings.labLightStrength, 0.0f, 4.0f, text))
+    actions.labLightChanged = true;
+  float fog = settings.fogDensity * 1000.0f;
+  std::snprintf (text, sizeof (text), "%.2f", fog);
+  if (SliderRow (l, "FOG", &fog, 0.0f, 4.0f, text))
+    settings.fogDensity = fog / 1000.0f;
+
+  Heading (l, "QUALITY");
+  std::snprintf (text, sizeof (text), "%.0f %%", settings.renderScale * 100.0f);
+  SliderRow (l, "RESOLUTION", &settings.renderScale, 0.5f, 1.0f, text);
+  Rectangle r = l.Row (22.0f);
+  GuiCheckBox ({ r.x, r.y + 3, 16, 16 }, "FLOOR REFLECTIONS", &settings.reflections);
+  r = l.Row (22.0f);
+  GuiCheckBox ({ r.x, r.y + 3, 16, 16 }, "ANTI-ALIASING (FXAA)", &settings.fxaa);
+  r = l.Row (22.0f);
+  bool transitions = settings.transitions;
+  GuiCheckBox ({ r.x, r.y + 3, 16, 16 }, "SMOOTH TRANSITIONS", &transitions);
+  if (transitions != settings.transitions)
+    {
+      settings.transitions = transitions;
+      actions.transitionsChanged = true;
+    }
+
+  Heading (l, "WINDOW AND SOUND");
+  r = l.Row (22.0f);
+  bool music = state.music;
+  GuiCheckBox ({ r.x, r.y + 3, 16, 16 }, "MUSIC", &music);
+  if (music != state.music)
+    actions.musicChanged = true;
+  r = l.Row (22.0f);
+  bool fullscreen = state.fullscreen;
+  GuiCheckBox ({ r.x, r.y + 3, 16, 16 }, "FULLSCREEN", &fullscreen);
+  if (fullscreen != state.fullscreen)
+    actions.fullscreenChanged = true;
+
+  l.y += 8.0f;
+  r = l.Row (30.0f);
+  if (GuiButton (r, "#6#SAVE SETTINGS TO CONFIG.INI"))
+    actions.saveSettings = true;
+}

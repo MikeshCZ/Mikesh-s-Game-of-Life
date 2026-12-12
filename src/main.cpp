@@ -1,5 +1,6 @@
 ﻿#include "camera_controller.hpp"
 #include "cell_lights.hpp"
+#include "cell_painter.hpp"
 #include "cell_renderer.hpp"
 #include "intro.hpp"
 #include "lab.hpp"
@@ -7,16 +8,16 @@
 #include "rules.hpp"
 #include "settings.hpp"
 #include "thread_pool.hpp"
+#include "ui.hpp"
 #include "world.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <raylib.h>
 #include <raymath.h>
 #include <rlgl.h>
 #include <string>
-
-#include "../ext/raygui-4.0/src/raygui.h"
 
 namespace
 {
@@ -31,105 +32,6 @@ const Vector3 GridCenter{ 0.0f, FloorGap + WorldSize / 2, 0.0f };
 const Color Background{ 2, 3, 5, 255 };
 
 const char *GameName = "Mikesh's Game of Life 3D";
-
-// Simulation speeds selectable with the up / down keys (0 = max)
-const float SpeedSteps[] = { 0.5f, 1, 2, 3, 5, 8, 10, 15, 20, 30, 45, 60, 0 };
-constexpr int SpeedStepCount = sizeof (SpeedSteps) / sizeof (SpeedSteps[0]);
-
-const char *HelpLeft = "[F1] - Show / close this help\n"
-                       "[F10] - Exit the game\n"
-                       "\n"
-                       "SIMULATION\n"
-                       "[Space] - Start / stop\n"
-                       "[N] - One generation (when paused)\n"
-                       "[Enter] - Random fill / clear\n"
-                       "[Up] [Down] - Simulation speed\n"
-                       "[ [ ] or [ ] ] - Previous / next rule\n"
-                       "\n"
-                       "CAMERA\n"
-                       "[V] - Switch orbit / free flight\n"
-                       "[Right mouse] - Look around / rotate\n"
-                       "[Middle mouse] - Pan (orbit)\n"
-                       "[Wheel] - Zoom / flight speed\n"
-                       "[W A S D] - Fly, [E] [Q] up / down\n"
-                       "[Shift] / [Ctrl] - Faster / slower\n"
-                       "[O] - Auto rotation (orbit)\n"
-                       "[H] - Reset camera";
-
-const char *HelpRight = "LOOK INSIDE\n"
-                        "[X] - X-ray view\n"
-                        "[C] - Section: off / cut / slice\n"
-                        "[Shift + C] - Section axis X / Y / Z\n"
-                        "[,] [.] - Move the section\n"
-                        "   (or [Alt + Wheel], [Shift] = faster)\n"
-                        "[Tab] - Show all / alive / dying\n"
-                        "\n"
-                        "LOOK\n"
-                        "[Left] [Right] - Gap between cells\n"
-                        "[F] - Fullscreen\n"
-                        "[M] - Music on / off";
-
-// "1234567" -> "1 234 567"
-std::string
-FormatCount (size_t value)
-{
-  std::string digits = std::to_string (value);
-  std::string out;
-  int counter = 0;
-  for (int i = static_cast<int> (digits.size ()) - 1; i >= 0; i--)
-    {
-      out.insert (out.begin (), digits[i]);
-      if (++counter % 3 == 0 && i > 0)
-        out.insert (out.begin (), ' ');
-    }
-  return out;
-}
-
-std::string
-FormatSpeed (float speed)
-{
-  if (speed <= 0.0f)
-    return "max";
-  char buffer[32];
-  std::snprintf (buffer, sizeof (buffer), speed < 1.0f ? "%.1f" : "%.0f",
-                 speed);
-  return std::string (buffer) + " gen/s";
-}
-
-int
-ClosestSpeedStep (float speed)
-{
-  int best = 0;
-  for (int i = 0; i < SpeedStepCount; i++)
-    {
-      if (std::fabs (SpeedSteps[i] - speed)
-          < std::fabs (SpeedSteps[best] - speed))
-        best = i;
-    }
-  return best;
-}
-
-std::string
-RuleLabel (const Rule &rule)
-{
-  if (rule.name.empty ())
-    return rule.ToString ();
-  return rule.name + " (" + rule.ToString () + ")";
-}
-
-const char *
-FilterLabel (CellFilter filter)
-{
-  switch (filter)
-    {
-    case CellFilter::AliveOnly:
-      return "alive only";
-    case CellFilter::DyingOnly:
-      return "dying only";
-    default:
-      return "all cells";
-    }
-}
 
 // Point on a section plane: axis = plane normal, (u, v) = offsets inside the
 // plane from the grid corner
@@ -193,19 +95,6 @@ DrawSectionPlane (int axis, float coord)
   rlEnableBackfaceCulling ();
 }
 
-const char *
-SectionLabel (const Section &section)
-{
-  static char buffer[64];
-  if (section.mode == SectionMode::Off)
-    return "off";
-  const char axes[] = { 'X', 'Y', 'Z' };
-  std::snprintf (buffer, sizeof (buffer), "%s %c %d",
-                 section.mode == SectionMode::Cut ? "cut" : "slice",
-                 axes[section.axis], section.position);
-  return buffer;
-}
-
 // Developer options from the command line, mainly for automated screenshots
 struct DevOptions
 {
@@ -221,6 +110,10 @@ struct DevOptions
   float yaw = 1000.0f;   // radians, 1000 = keep default
   float pitch = 1000.0f;
   bool showHelp = false;
+  bool showMenu = false;
+  int tab = 0;
+  bool paintDemo = false;
+  int resize = 0; // apply this grid size after one second
   bool xray = false;
   float bloom = -1.0f;
   float fog = -1.0f;
@@ -279,6 +172,15 @@ ParseArguments (int argc, char **argv)
         o.sectionPos = std::atoi (argv[++i]);
       else if (arg == "--show-help")
         o.showHelp = true;
+      else if (arg == "--paint-demo")
+        o.paintDemo = true;
+      else if (arg == "--resize" && hasValue)
+        o.resize = std::atoi (argv[++i]);
+      else if (arg == "--menu" && hasValue)
+        {
+          o.showMenu = true;
+          o.tab = std::atoi (argv[++i]);
+        }
       else if (arg == "--yaw" && hasValue)
         o.yaw = static_cast<float> (std::atof (argv[++i]));
       else if (arg == "--pitch" && hasValue)
@@ -349,7 +251,6 @@ main (int argc, char **argv)
 
   // ---------- Audio ----------
   InitAudioDevice ();
-  bool playMusic = settings.music;
   Music music = LoadMusicStream ("audio/music.ogg");
   bool musicLoaded = IsMusicValid (music);
   if (musicLoaded)
@@ -358,51 +259,88 @@ main (int argc, char **argv)
       PlayMusicStream (music);
     }
 
+  // ---------- Runtime state shared by keys and the control panel ----------
+  UiState state;
+  state.music = settings.music;
+  state.fullscreen = settings.fullscreen;
+  state.speedStep = ClosestSpeedStep (settings.simSpeed);
+  state.xray = dev.xray;
+  state.helpOpen = dev.showHelp;
+  state.menuOpen = dev.showMenu;
+  state.tab = std::clamp (dev.tab, 0, 3);
+
+  Rule::Parse (settings.rule, state.rule); // validated in Settings::Startup
+  state.presetIndex = FindPreset (state.rule);
+  if (dev.preset >= 0 && dev.preset < static_cast<int> (RulePresets ().size ()))
+    state.presetIndex = dev.preset;
+  if (state.presetIndex >= 0)
+    state.rule = RulePresets ()[state.presetIndex];
+  // Random fill: the preset's recommended one, or the config values
+  state.fillCore = state.rule.seedCore > 0.0f ? state.rule.seedCore
+                                              : settings.randomCore;
+  state.fillDensity = state.rule.seedCore > 0.0f ? state.rule.seedDensity
+                                                 : settings.randomDensity;
+
   // ---------- Simulation ----------
   ThreadPool pool;
-  Rule rule;
-  Rule::Parse (settings.rule, rule); // validated in Settings::Startup
-  int presetIndex = FindPreset (rule);
-  if (dev.preset >= 0 && dev.preset < static_cast<int> (RulePresets ().size ()))
-    presetIndex = dev.preset;
-  if (presetIndex >= 0)
-    rule = RulePresets ()[presetIndex];
-
-  // Random fill: the preset's recommended one, or the config values
-  auto randomize = [&settings] (World &w) {
-    const Rule &r = w.GetRule ();
-    bool own = r.seedCore > 0.0f;
-    w.Randomize (own ? r.seedCore : settings.randomCore,
-                 own ? r.seedDensity : settings.randomDensity);
-    w.Start ();
-  };
-
-  World world (settings.gridSize, rule, pool);
-  world.SetWrapEdges (settings.wrapEdges);
-  int speedStep = ClosestSpeedStep (settings.simSpeed);
-  world.SetSpeed (SpeedSteps[speedStep]);
-  randomize (world);
-
-  // ---------- Rendering ----------
+  std::unique_ptr<World> world;
   CellRenderer cells;
   if (!cells.Load ("shaders/cells.vs", "shaders/cells.fs"))
     {
       TraceLog (LOG_ERROR, "Failed to load the cell shaders");
     }
-  cells.SetGrid (world.Size (), WorldSize, GridOrigin);
-  cells.SetPalette (rule.states);
+  cells.SetPalette (state.rule.states);
 
+  state.section.mode = static_cast<SectionMode> (dev.section);
+  state.section.axis = std::clamp (dev.sectionAxis, 0, 2);
+  state.section.position
+      = dev.sectionPos >= 0 ? dev.sectionPos : settings.gridSize / 2;
+
+  // (Re)create the world, e.g. when the grid size changes
+  auto createWorld = [&] (int size) {
+    world.reset (); // waits for a running generation
+    world = std::make_unique<World> (size, state.rule, pool);
+    world->SetWrapEdges (settings.wrapEdges);
+    world->SetSpeed (SpeedStep (state.speedStep));
+    world->SetTransitions (settings.transitions);
+    world->SetAllFaces (settings.cellGap > 0.001f);
+    world->SetFilter (state.filter);
+    state.section.position = std::clamp (state.section.position, 0, size - 1);
+    world->SetSection (state.section);
+    cells.SetGrid (size, WorldSize, GridOrigin);
+    state.gridSize = size;
+  };
+  auto randomize = [&] () {
+    world->Randomize (state.fillCore, state.fillDensity);
+    world->Start ();
+  };
+  auto applyRule = [&] () {
+    world->SetRule (state.rule);
+    cells.SetPalette (state.rule.states);
+  };
+  auto choosePreset = [&] (int index) {
+    state.presetIndex = index;
+    state.rule = RulePresets ()[index];
+    state.fillCore = state.rule.seedCore;
+    state.fillDensity = state.rule.seedDensity;
+    applyRule ();
+    randomize ();
+  };
+
+  createWorld (settings.gridSize);
+  randomize ();
+  if (dev.paintDemo)
+    {
+      // Empty grid, horizontal slice in the middle to paint on
+      world->Clear ();
+      world->Stop ();
+      state.section = { SectionMode::Slice, 1, world->Size () / 2, 1 };
+      world->SetSection (state.section);
+    }
+
+  // ---------- Rendering ----------
   CellRenderParams renderParams;
-  float cellGap = settings.cellGap;
-  world.SetAllFaces (cellGap > 0.001f);
-  world.SetTransitions (settings.transitions);
-  bool xray = dev.xray;
-
-  Section section;
-  section.mode = static_cast<SectionMode> (dev.section);
-  section.axis = std::clamp (dev.sectionAxis, 0, 2);
-  section.position = dev.sectionPos >= 0 ? dev.sectionPos : world.Size () / 2;
-  world.SetSection (section);
+  renderParams.fogDensity = 0.0f; // the volumetric fog takes care of it
 
   PostProcess post;
   if (!post.Load ("shaders"))
@@ -416,13 +354,7 @@ main (int argc, char **argv)
       TraceLog (LOG_ERROR, "Failed to load the laboratory shaders");
     }
   CellLights cellLights;
-  renderParams.fogDensity = 0.0f; // the volumetric fog takes care of it
-
-  PostSettings postSettings;
-  postSettings.bloom = settings.bloomStrength > 0.0f;
-  postSettings.bloomStrength = settings.bloomStrength;
-  postSettings.exposure = settings.exposure;
-  postSettings.fxaa = settings.fxaa;
+  CellPainter painter;
 
   CameraController camera;
   camera.Setup (GridCenter, WorldSize);
@@ -435,13 +367,11 @@ main (int argc, char **argv)
                       dev.pitch < 999.0f ? dev.pitch : -0.38f);
   if (dev.fly)
     camera.SetMode (ViewMode::Fly);
-  float elapsed = 0.0f;
 
-  // ---------- Help window ----------
-  bool helpOpen = dev.showHelp;
-  Rectangle helpWindow{ 40, 60, 860, 470 };
-  bool dragHelp = false;
-  Vector2 dragOffset{};
+  Ui ui;
+  ui.Init ();
+  float elapsed = 0.0f;
+  bool mouseCapturedByUi = false; // left button went down over the UI
 
   // ---------- Intro ----------
   if (settings.playIntro)
@@ -450,7 +380,7 @@ main (int argc, char **argv)
       SetTargetFPS (60); // the intro animation is frame based
       while (!WindowShouldClose () && !intro.IsIntroFininsh ())
         {
-          if (musicLoaded && playMusic)
+          if (musicLoaded && state.music)
             UpdateMusicStream (music);
           BeginDrawing ();
           ClearBackground (RAYWHITE);
@@ -460,7 +390,7 @@ main (int argc, char **argv)
         }
       SetTargetFPS (settings.fps);
     }
-  if (musicLoaded && !playMusic)
+  if (musicLoaded && !state.music)
     {
       PauseMusicStream (music);
     }
@@ -473,174 +403,161 @@ main (int argc, char **argv)
     {
       float dt = std::min (GetFrameTime (), 0.1f);
       elapsed += dt;
-      if (musicLoaded && playMusic)
+      if (musicLoaded && state.music)
         UpdateMusicStream (music);
 
       // -----------------
       // 1. Event handling
       // -----------------
 
-      Vector2 mouse = GetMousePosition ();
-      bool overHelp = helpOpen && CheckCollisionPointRec (mouse, helpWindow);
+      const Vector2 mouse = GetMousePosition ();
+      const bool uiWantsMouse = ui.WantsMouse (mouse, state);
+      if (IsMouseButtonPressed (MOUSE_BUTTON_LEFT))
+        mouseCapturedByUi = uiWantsMouse;
+      if (!IsMouseButtonDown (MOUSE_BUTTON_LEFT))
+        mouseCapturedByUi = false;
 
-      // Drag the help window by its title bar
-      if (helpOpen && !dragHelp && IsMouseButtonPressed (MOUSE_BUTTON_LEFT)
-          && CheckCollisionPointRec (mouse, { helpWindow.x, helpWindow.y,
-                                              helpWindow.width - 24, 24 }))
-        {
-          dragHelp = true;
-          dragOffset = { mouse.x - helpWindow.x, mouse.y - helpWindow.y };
-        }
-      if (dragHelp)
-        {
-          helpWindow.x = mouse.x - dragOffset.x;
-          helpWindow.y = mouse.y - dragOffset.y;
-          if (!IsMouseButtonDown (MOUSE_BUTTON_LEFT))
-            dragHelp = false;
-        }
-
-      if (IsKeyPressed (KEY_SPACE))
-        {
-          world.IsRunning () ? world.Stop () : world.Start ();
-        }
-      if (IsKeyPressed (KEY_N))
-        {
-          world.StepOnce ();
-        }
-      if (IsKeyPressed (KEY_ENTER) || IsKeyPressed (KEY_KP_ENTER))
-        {
-          // Same behaviour as the 2D version: empty -> random and run,
-          // running -> new random state, paused -> clear
-          if (world.IsEmpty () || world.IsRunning ())
-            {
-              randomize (world);
-            }
-          else
-            {
-              world.Clear ();
-            }
-        }
-      if (IsKeyPressed (KEY_UP) || IsKeyPressedRepeat (KEY_UP))
-        {
-          speedStep = std::min (speedStep + 1, SpeedStepCount - 1);
-          world.SetSpeed (SpeedSteps[speedStep]);
-        }
-      if (IsKeyPressed (KEY_DOWN) || IsKeyPressedRepeat (KEY_DOWN))
-        {
-          speedStep = std::max (speedStep - 1, 0);
-          world.SetSpeed (SpeedSteps[speedStep]);
-        }
-      if (IsKeyPressed (KEY_RIGHT) || IsKeyPressedRepeat (KEY_RIGHT))
-        {
-          cellGap = std::min (cellGap + 0.05f, 0.45f);
-          world.SetAllFaces (cellGap > 0.001f);
-        }
-      if (IsKeyPressed (KEY_LEFT) || IsKeyPressedRepeat (KEY_LEFT))
-        {
-          cellGap = std::max (cellGap - 0.05f, 0.0f);
-          if (cellGap < 0.001f)
-            cellGap = 0.0f;
-          world.SetAllFaces (cellGap > 0.001f);
-        }
-      if (IsKeyPressed (KEY_LEFT_BRACKET) || IsKeyPressed (KEY_RIGHT_BRACKET))
-        {
-          const auto &presets = RulePresets ();
-          int count = static_cast<int> (presets.size ());
-          int step = IsKeyPressed (KEY_RIGHT_BRACKET) ? 1 : -1;
-          if (presetIndex < 0)
-            presetIndex = step > 0 ? 0 : count - 1;
-          else
-            presetIndex = (presetIndex + step + count) % count;
-          world.SetRule (presets[presetIndex]);
-          cells.SetPalette (presets[presetIndex].states);
-          randomize (world);
-        }
       const bool shift = IsKeyDown (KEY_LEFT_SHIFT) || IsKeyDown (KEY_RIGHT_SHIFT);
       const bool alt = IsKeyDown (KEY_LEFT_ALT) || IsKeyDown (KEY_RIGHT_ALT);
-      if (IsKeyPressed (KEY_X))
+
+      // Keyboard shortcuts produce the same actions as the control panel
+      UiActions actions;
+      if (!ui.IsTyping ())
         {
-          xray = !xray;
-        }
-      if (IsKeyPressed (KEY_C))
-        {
-          if (shift)
-            section.axis = (section.axis + 1) % 3;
-          else
-            section.mode = static_cast<SectionMode> (
-                (static_cast<int> (section.mode) + 1) % 3);
-        }
-      {
-        int move = 0;
-        int stepSize = shift ? 8 : 1;
-        if (IsKeyPressed (KEY_PERIOD) || IsKeyPressedRepeat (KEY_PERIOD))
-          move += stepSize;
-        if (IsKeyPressed (KEY_COMMA) || IsKeyPressedRepeat (KEY_COMMA))
-          move -= stepSize;
-        if (alt && !overHelp)
-          move += static_cast<int> (GetMouseWheelMove ()) * stepSize;
-        if (move != 0 && section.mode != SectionMode::Off)
-          section.position
-              = std::clamp (section.position + move, 0, world.Size () - 1);
-      }
-      world.SetSection (section);
-      if (IsKeyPressed (KEY_TAB))
-        {
-          CellFilter next = world.Filter () == CellFilter::All
-                                ? CellFilter::AliveOnly
-                            : world.Filter () == CellFilter::AliveOnly
-                                ? CellFilter::DyingOnly
-                                : CellFilter::All;
-          world.SetFilter (next);
-        }
-      if (IsKeyPressed (KEY_V))
-        {
-          camera.ToggleMode ();
-        }
-      if (IsKeyPressed (KEY_O))
-        {
-          camera.ToggleAutoRotate ();
-        }
-      if (IsKeyPressed (KEY_H))
-        {
-          camera.ResetView ();
-        }
-      if (IsKeyPressed (KEY_F))
-        {
-          ToggleBorderlessWindowed ();
-        }
-      if (IsKeyPressed (KEY_F1) || (helpOpen && IsKeyPressed (KEY_ESCAPE)))
-        {
-          helpOpen = !helpOpen;
-        }
-      if (IsKeyPressed (KEY_M) && musicLoaded)
-        {
-          playMusic ? PauseMusicStream (music) : ResumeMusicStream (music);
-          playMusic = !playMusic;
+          if (IsKeyPressed (KEY_ESCAPE))
+            {
+              if (state.helpOpen)
+                state.helpOpen = false;
+              else
+                state.menuOpen = !state.menuOpen;
+            }
+          if (IsKeyPressed (KEY_F1))
+            state.helpOpen = !state.helpOpen;
+          if (IsKeyPressed (KEY_SPACE))
+            actions.toggleRun = true;
+          if (IsKeyPressed (KEY_N))
+            actions.step = true;
+          if (IsKeyPressed (KEY_ENTER) || IsKeyPressed (KEY_KP_ENTER))
+            {
+              // Same behaviour as the 2D version: empty -> random and run,
+              // running -> new random state, paused -> clear
+              if (world->IsEmpty () || world->IsRunning ())
+                actions.randomize = true;
+              else
+                actions.clear = true;
+            }
+          if (IsKeyPressed (KEY_UP) || IsKeyPressedRepeat (KEY_UP))
+            state.speedStep = std::min (state.speedStep + 1, SpeedStepCount () - 1);
+          if (IsKeyPressed (KEY_DOWN) || IsKeyPressedRepeat (KEY_DOWN))
+            state.speedStep = std::max (state.speedStep - 1, 0);
+          if (IsKeyPressed (KEY_RIGHT) || IsKeyPressedRepeat (KEY_RIGHT))
+            {
+              settings.cellGap = std::min (settings.cellGap + 0.05f, 0.45f);
+              actions.gapChanged = true;
+            }
+          if (IsKeyPressed (KEY_LEFT) || IsKeyPressedRepeat (KEY_LEFT))
+            {
+              settings.cellGap = std::max (settings.cellGap - 0.05f, 0.0f);
+              if (settings.cellGap < 0.01f)
+                settings.cellGap = 0.0f;
+              actions.gapChanged = true;
+            }
+          if (IsKeyPressed (KEY_LEFT_BRACKET) || IsKeyPressed (KEY_RIGHT_BRACKET))
+            {
+              int count = static_cast<int> (RulePresets ().size ());
+              int step = IsKeyPressed (KEY_RIGHT_BRACKET) ? 1 : -1;
+              state.presetIndex = state.presetIndex < 0
+                                      ? (step > 0 ? 0 : count - 1)
+                                      : (state.presetIndex + step + count) % count;
+              actions.presetChosen = true;
+            }
+          if (IsKeyPressed (KEY_X))
+            state.xray = !state.xray;
+          if (IsKeyPressed (KEY_C))
+            {
+              if (shift)
+                state.section.axis = (state.section.axis + 1) % 3;
+              else
+                state.section.mode = static_cast<SectionMode> (
+                    (static_cast<int> (state.section.mode) + 1) % 3);
+            }
+          int move = 0;
+          int stepSize = shift ? 8 : 1;
+          if (IsKeyPressed (KEY_PERIOD) || IsKeyPressedRepeat (KEY_PERIOD))
+            move += stepSize;
+          if (IsKeyPressed (KEY_COMMA) || IsKeyPressedRepeat (KEY_COMMA))
+            move -= stepSize;
+          if (alt && !uiWantsMouse)
+            move += static_cast<int> (GetMouseWheelMove ()) * stepSize;
+          if (move != 0 && state.section.mode != SectionMode::Off)
+            state.section.position = std::clamp (state.section.position + move,
+                                                 0, world->Size () - 1);
+          if (IsKeyPressed (KEY_TAB))
+            {
+              state.filter = static_cast<CellFilter> (
+                  (static_cast<int> (state.filter) + 1) % 3);
+              actions.filterChanged = true;
+            }
+          if (IsKeyPressed (KEY_V))
+            actions.cameraMode = true;
+          if (IsKeyPressed (KEY_O))
+            actions.autoRotate = true;
+          if (IsKeyPressed (KEY_H))
+            actions.resetCamera = true;
+          if (IsKeyPressed (KEY_F))
+            actions.fullscreenChanged = true;
+          if (IsKeyPressed (KEY_M))
+            actions.musicChanged = true;
         }
 
       // -----------------
       // 2. Updating state
       // -----------------
 
-      world.Update (dt);
-      if (world.TakeFacesChanged ())
-        {
-          cells.Upload (world.Faces ());
-          cellLights.SetEmission (world.GetEmission (), cells.Palette (),
-                                  cells.Glow (), GridOrigin, cells.CellSize (),
-                                  world.Size (), settings.cellLightStrength);
-        }
-      cellLights.Blend (world.TransitionProgress ());
+      // Values that can change any time (keys, panel) are simply pushed
+      // every frame, the world ignores unchanged ones
+      world->SetSpeed (SpeedStep (state.speedStep));
+      world->SetWrapEdges (settings.wrapEdges);
+      world->SetSection (state.section);
 
-      bool mouseForCamera = !overHelp && !dragHelp;
-      camera.Update (dt, mouseForCamera || camera.IsLooking (), true, !alt);
-      renderParams.cellScale = 1.0f - cellGap;
-      renderParams.transition = world.TransitionProgress ();
-      renderParams.xray = xray ? settings.xrayStrength : 0.0f;
+      const bool cameraMouse = !uiWantsMouse || camera.IsLooking ();
+      camera.Update (dt, cameraMouse, !ui.IsTyping (), !alt);
+      Camera3D view = camera.GetCamera ();
+
+      // Drawing cells with the mouse (not while the camera or UI use it)
+      bool paintMouse = !uiWantsMouse && !mouseCapturedByUi
+                        && !camera.IsLooking ()
+                        && !IsMouseButtonDown (MOUSE_BUTTON_RIGHT)
+                        && !IsMouseButtonDown (MOUSE_BUTTON_MIDDLE);
+      if (dev.paintDemo)
+        {
+          // Draw a circle with the "mouse" during the first 2.5 seconds
+          float t = std::min (elapsed / 2.5f, 1.0f) * 2.0f * PI;
+          float r = GetScreenHeight () * 0.18f;
+          SetMousePosition (static_cast<int> (GetScreenWidth () * 0.5f + std::cos (t) * r),
+                            static_cast<int> (GetScreenHeight () * 0.55f + std::sin (t) * r * 0.5f));
+          painter.SimulateButton (elapsed > 0.3f && elapsed < 2.5f ? 1 : 0);
+          paintMouse = true;
+        }
+      painter.Update (view, *world, GridOrigin, cells.CellSize (), paintMouse);
+
+      world->Update (dt);
+      if (world->TakeFacesChanged ())
+        {
+          cells.Upload (world->Faces ());
+          cellLights.SetEmission (world->GetEmission (), cells.Palette (),
+                                  cells.Glow (), GridOrigin, cells.CellSize (),
+                                  world->Size (), settings.cellLightStrength);
+        }
+      cellLights.Blend (world->TransitionProgress ());
+
+      renderParams.cellScale = 1.0f - settings.cellGap;
+      renderParams.transition = world->TransitionProgress ();
+      renderParams.xray = state.xray ? settings.xrayStrength : 0.0f;
       renderParams.time = static_cast<float> (GetTime ());
 
       // World coordinates of the section planes
-      const Section &shown = world.GetSection ();
+      const Section &shown = world->GetSection ();
       const float cellSize = cells.CellSize ();
       const float axisOrigin = shown.axis == 0   ? GridOrigin.x
                                : shown.axis == 1 ? GridOrigin.y
@@ -662,11 +579,15 @@ main (int argc, char **argv)
               = axisOrigin + (shown.position + shown.thickness) * cellSize;
         }
 
+      PostSettings postSettings;
+      postSettings.bloom = settings.bloomStrength > 0.0f;
+      postSettings.bloomStrength = settings.bloomStrength;
+      postSettings.exposure = settings.exposure;
+      postSettings.fxaa = settings.fxaa;
+
       // ----------
       // 3. Drawing
       // ----------
-
-      Camera3D view = camera.GetCamera ();
 
       post.Resize (static_cast<int> (GetRenderWidth () * settings.renderScale),
                    static_cast<int> (GetRenderHeight () * settings.renderScale));
@@ -691,14 +612,14 @@ main (int argc, char **argv)
           BeginMode3D (view);
           rlMultMatrixf (MatrixToFloatV (MatrixScale (1.0f, -1.0f, 1.0f)).v);
           rlSetCullFace (RL_CULL_FACE_FRONT);
-          if (!xray)
+          if (!state.xray)
             cells.Draw (mirroredCamera, renderParams);
           labFrame.reflectionPass = true;
           labFrame.cameraPosition = mirroredCamera;
           labFrame.targetWidth = post.ReflectionWidth ();
           labFrame.targetHeight = post.ReflectionHeight ();
           lab.Draw (labFrame);
-          if (xray)
+          if (state.xray)
             cells.Draw (mirroredCamera, renderParams);
           rlDrawRenderBatchActive ();
           rlSetCullFace (RL_CULL_FACE_BACK);
@@ -711,7 +632,7 @@ main (int argc, char **argv)
       // must come after everything solid.
       post.BeginScene (Background);
       BeginMode3D (view);
-      if (!xray)
+      if (!state.xray)
         cells.Draw (view.position, renderParams);
       labFrame.reflectionPass = false;
       labFrame.cameraPosition = view.position;
@@ -720,7 +641,7 @@ main (int argc, char **argv)
       labFrame.targetWidth = post.Width ();
       labFrame.targetHeight = post.Height ();
       lab.Draw (labFrame);
-      if (xray)
+      if (state.xray)
         cells.Draw (view.position, renderParams);
       if (renderParams.sectionAxis >= 0)
         {
@@ -728,6 +649,7 @@ main (int argc, char **argv)
             DrawSectionPlane (shown.axis, renderParams.sectionLow);
           DrawSectionPlane (shown.axis, renderParams.sectionHigh);
         }
+      painter.DrawPreview (GridOrigin, cellSize);
       EndMode3D ();
       post.EndScene ();
 
@@ -765,47 +687,12 @@ main (int argc, char **argv)
       // Fog, bloom, tone mapping, anti-aliasing -> screen
       post.Present (postSettings, fog);
 
-      // Top bar
-      const int screenWidth = GetScreenWidth ();
-      const int screenHeight = GetScreenHeight ();
-      DrawRectangle (0, 0, screenWidth, 30, Fade (BLACK, 0.65f));
-      std::string info
-          = std::string (GameName) + "  |  "
-            + (world.IsRunning () ? "Running" : "Pause") + "  |  Generation "
-            + std::to_string (world.Generation ()) + "  |  Alive "
-            + FormatCount (world.Stats ().alive) + "  Dying "
-            + FormatCount (world.Stats ().dying) + "  |  "
-            + FormatSpeed (SpeedSteps[speedStep]) + "  |  F1 - help";
-      DrawText (info.c_str (), 8, 6, 20, RAYWHITE);
-      DrawFPS (screenWidth - 90, 6);
-
-      // Bottom status line
-      char status[256];
-      std::snprintf (
-          status, sizeof (status),
-          "Rule: %s   |   Grid %d^3   |   Camera: %s%s   |   Showing %s%s"
-          "   |   Section: %s   |   Step %.1f ms   |   Faces %s",
-          RuleLabel (world.GetRule ()).c_str (), world.Size (),
-          camera.Mode () == ViewMode::Orbit ? "orbit" : "free flight",
-          camera.AutoRotate () && camera.Mode () == ViewMode::Orbit
-              ? " (auto)"
-              : "",
-          FilterLabel (world.Filter ()), xray ? " (x-ray)" : "",
-          SectionLabel (shown), world.LastStepMs (),
-          FormatCount (cells.FaceCount ()).c_str ());
-      DrawRectangle (0, screenHeight - 26, screenWidth, 26,
-                     Fade (BLACK, 0.55f));
-      DrawText (status, 8, screenHeight - 21, 10 * 2 - 4, LIGHTGRAY);
-
-      if (helpOpen)
-        {
-          helpOpen = !GuiWindowBox (helpWindow, "#193#Help");
-          DrawText (HelpLeft, static_cast<int> (helpWindow.x) + 12,
-                    static_cast<int> (helpWindow.y) + 36, 20, DARKGRAY);
-          DrawText (HelpRight,
-                    static_cast<int> (helpWindow.x + helpWindow.width / 2) + 12,
-                    static_cast<int> (helpWindow.y) + 36, 20, DARKGRAY);
-        }
+      // HUD, help and control panel on top
+      UiInfo info;
+      info.world = world.get ();
+      info.camera = &camera;
+      info.faceCount = cells.FaceCount ();
+      ui.Draw (state, settings, info, actions);
 
       bool quitAfterFrame = false;
       if (!dev.screenshot.empty () && elapsed >= dev.delay)
@@ -819,8 +706,79 @@ main (int argc, char **argv)
       EndDrawing ();
       if (quitAfterFrame)
         break;
+
+      // -------------------------------------------
+      // 4. Actions from the keyboard and the panel
+      // -------------------------------------------
+
+      if (dev.resize > 0 && elapsed > 1.0f)
+        {
+          state.gridSize = dev.resize;
+          actions.applyGridSize = true;
+          dev.resize = 0;
+        }
+
+      if (actions.toggleRun)
+        world->IsRunning () ? world->Stop () : world->Start ();
+      if (actions.step)
+        world->StepOnce ();
+      if (actions.presetChosen && state.presetIndex >= 0)
+        choosePreset (state.presetIndex);
+      if (actions.ruleChanged)
+        applyRule ();
+      if (actions.applyGridSize && state.gridSize != world->Size ())
+        {
+          createWorld (state.gridSize);
+          randomize ();
+        }
+      if (actions.randomize)
+        randomize ();
+      if (actions.clear)
+        world->Clear ();
+      if (actions.filterChanged)
+        world->SetFilter (state.filter);
+      if (actions.gapChanged)
+        world->SetAllFaces (settings.cellGap > 0.001f);
+      if (actions.transitionsChanged)
+        world->SetTransitions (settings.transitions);
+      if (actions.cameraMode)
+        camera.ToggleMode ();
+      if (actions.autoRotate)
+        camera.ToggleAutoRotate ();
+      if (actions.resetCamera)
+        camera.ResetView ();
+      if (actions.labLightChanged)
+        lab.SetLightStrength (settings.labLightStrength);
+      if (actions.cellLightChanged)
+        cellLights.SetEmission (world->GetEmission (), cells.Palette (),
+                                cells.Glow (), GridOrigin, cells.CellSize (),
+                                world->Size (), settings.cellLightStrength);
+      if (actions.musicChanged && musicLoaded)
+        {
+          state.music ? PauseMusicStream (music) : ResumeMusicStream (music);
+          state.music = !state.music;
+        }
+      if (actions.fullscreenChanged)
+        {
+          ToggleBorderlessWindowed ();
+          state.fullscreen = !state.fullscreen;
+        }
+      if (actions.saveSettings)
+        {
+          settings.rule = state.rule.ToString ();
+          settings.gridSize = world->Size ();
+          settings.simSpeed = SpeedStep (state.speedStep);
+          settings.randomCore = state.fillCore;
+          settings.randomDensity = state.fillDensity;
+          settings.music = state.music;
+          settings.fullscreen = state.fullscreen;
+          settings.SaveSettings ("config.ini");
+          state.message = "SETTINGS SAVED TO CONFIG.INI";
+          state.messageTime = 3.0f;
+        }
     }
 
+  world.reset ();
   lab.Unload ();
   post.Unload ();
   cells.Unload ();

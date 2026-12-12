@@ -377,7 +377,11 @@ Lab::Load (const char *vertexShaderPath, const char *fragmentShaderPath,
   MeshBuilder main;
   MeshBuilder floor;
   lights.clear ();
-  BuildLab (main, floor, cubeMin, cubeSize, lights, lightStrength);
+  BuildLab (main, floor, cubeMin, cubeSize, lights, 1.0f);
+  baseLightColors.clear ();
+  for (const LabLight &light : lights)
+    baseLightColors.push_back (light.color);
+  SetLightStrength (lightStrength);
   mesh = main.Build ();
   floorMesh = floor.Build ();
 
@@ -387,6 +391,15 @@ Lab::Load (const char *vertexShaderPath, const char *fragmentShaderPath,
   boundsMin = { -HallHalf + 1.5f, 0.6f, -HallHalf + 1.5f };
   boundsMax = { HallHalf - 1.5f, CeilingHeight - 3.0f, HallHalf - 1.5f };
   return true;
+}
+
+void
+Lab::SetLightStrength (float strength)
+{
+  for (size_t i = 0; i < lights.size () && i < baseLightColors.size (); i++)
+    {
+      lights[i].color = Vector3Scale (baseLightColors[i], strength);
+    }
 }
 
 void
