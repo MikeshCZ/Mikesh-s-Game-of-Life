@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
+#include <vector>
 
 #include "raygui.h"
 
@@ -18,6 +20,13 @@ constexpr int SpeedCount = sizeof (Speeds) / sizeof (Speeds[0]);
 // Frame rate limits of the panel, 0 = no limit (vsync still applies)
 const int FpsSteps[] = { 30, 60, 72, 90, 120, 144, 165, 240, 0 };
 constexpr int FpsStepCount = sizeof (FpsSteps) / sizeof (FpsSteps[0]);
+
+// Window sizes offered in the panel (those that fit on the monitor)
+const int WindowSizes[][2] = {
+  { 1280, 720 },  { 1280, 800 },  { 1366, 768 },  { 1440, 900 },
+  { 1600, 900 },  { 1680, 1050 }, { 1920, 1080 }, { 1920, 1200 },
+  { 2560, 1440 }, { 2560, 1600 }, { 3200, 1800 }, { 3840, 2160 },
+};
 
 int
 ClosestFpsStep (int fps)
@@ -58,11 +67,14 @@ const char *HelpRight[] = {
   "CAMERA",
   "[V]  Orbit / flight / cinematic",
   "[RIGHT MOUSE]  Look around / rotate",
-  "[MIDDLE MOUSE]  Pan (orbit)",
+  "[MIDDLE MOUSE]  Pan, click: new pivot",
   "[WHEEL]  Zoom / flight speed",
   "[W A S D]  Fly, [E] [Q] up / down",
   "[SHIFT] / [CTRL]  Faster / slower",
   "[O]  Auto rotation, [H] reset view",
+  "[P]  Perspective / orthographic",
+  "[NUM 1 3 7]  Front / right / top",
+  "  (+CTRL opposite), or the view cube",
   "[F2]  Hide the interface",
   "",
   "LOOK INSIDE",
@@ -224,7 +236,7 @@ Ui::Draw (UiState &state, Settings &settings, const UiInfo &info,
     state.messageTime -= GetFrameTime ();
   if (state.hudHidden)
     {
-      presetEdit = ruleTextEdit = statesEdit = false;
+      presetEdit = ruleTextEdit = statesEdit = sizeEdit = false;
       return;
     }
 
@@ -235,7 +247,7 @@ Ui::Draw (UiState &state, Settings &settings, const UiInfo &info,
     }
   else
     {
-      presetEdit = ruleTextEdit = statesEdit = false;
+      presetEdit = ruleTextEdit = statesEdit = sizeEdit = false;
     }
   if (state.helpOpen)
     {
@@ -290,9 +302,11 @@ Ui::DrawHud (const UiState &state, const UiInfo &info)
                  "RULE %s  %s   |   GRID %d^3   |   CAMERA %s%s   |   %s%s   |"
                  "   SECTION %s   |   STEP %.1f MS   |   FACES %s",
                  ruleName.c_str (), rule.ToString ().c_str (), world.Size (),
-                 info.camera->Mode () == ViewMode::Orbit ? "ORBIT"
-                 : info.camera->Mode () == ViewMode::Fly ? "FLIGHT"
-                                                          : "CINEMATIC",
+                 info.camera->Mode () != ViewMode::Orbit
+                     ? (info.camera->Mode () == ViewMode::Fly ? "FLIGHT"
+                                                              : "CINEMATIC")
+                 : info.camera->UsesOrthographic () ? "ORBIT ORTHO"
+                                                    : "ORBIT",
                  info.camera->AutoRotate ()
                          && info.camera->Mode () == ViewMode::Orbit
                      ? " (AUTO)"
@@ -395,7 +409,7 @@ Ui::DrawPanel (UiState &state, Settings &settings, const UiInfo &info,
   GuiToggleGroup ({ l.x, l.y, tabWidth, 26 }, "SIM;RULE;VIEW;GFX", &tab);
   if (tab != state.tab)
     {
-      presetEdit = ruleTextEdit = statesEdit = false;
+      presetEdit = ruleTextEdit = statesEdit = sizeEdit = false;
       state.tab = tab;
     }
   l.y += 38.0f;
@@ -682,6 +696,11 @@ Ui::DrawViewTab (Layout &l, UiState &state, Settings &settings,
   if (GuiButton ({ r.x + r.width - 140.0f, r.y, 140.0f, r.height },
                  "#211#RESET VIEW"))
     actions.resetCamera = true;
+  r = l.Row (22.0f);
+  bool ortho = camera.Orthographic ();
+  GuiCheckBox ({ r.x, r.y + 3, 16, 16 }, "ORTHOGRAPHIC (ORBIT)", &ortho);
+  if (ortho != camera.Orthographic ())
+    actions.toggleOrthographic = true;
   char text[32];
   std::snprintf (text, sizeof (text), "%.2f", settings.mouseSensitivity);
   SliderRow (l, "MOUSE SPEED", &settings.mouseSensitivity,
@@ -749,6 +768,9 @@ void
 Ui::DrawGfxTab (Layout &l, UiState &state, Settings &settings,
                 UiActions &actions)
 {
+  // The open window size list rolls up over the controls above it
+  if (sizeEdit)
+    GuiLock ();
   char text[32];
   Heading (l, "LIGHT");
   std::snprintf (text, sizeof (text), "%.2f", settings.bloomStrength);
@@ -786,6 +808,17 @@ Ui::DrawGfxTab (Layout &l, UiState &state, Settings &settings,
     }
 
   Heading (l, "DISPLAY AND SOUND");
+  Rectangle modeRow = l.Row (24.0f);
+  int displayMode = state.fullscreen ? 1 : 0;
+  GuiToggleGroup ({ modeRow.x, modeRow.y, (modeRow.width - 4.0f) / 2.0f,
+                    modeRow.height },
+                  "WINDOW;FULLSCREEN", &displayMode);
+  if (displayMode != (state.fullscreen ? 1 : 0))
+    actions.fullscreenChanged = true;
+  Rectangle sizeRow = l.Row (24.0f);
+  GuiLabel ({ sizeRow.x, sizeRow.y, 118.0f, sizeRow.height }, "WINDOW SIZE");
+  sizeRow.x += 118.0f;
+  sizeRow.width -= 118.0f;
   std::snprintf (text, sizeof (text), "%.0f DEG", settings.fov);
   SliderRow (l, "FIELD OF VIEW", &settings.fov, Ranges::Fov, text);
   // The limit moves in steps; a value from config.ini that is not one of
@@ -806,20 +839,66 @@ Ui::DrawGfxTab (Layout &l, UiState &state, Settings &settings,
         }
     }
   r = l.Row (22.0f);
-  bool fullscreen = state.fullscreen;
-  GuiCheckBox ({ r.x, r.y + 3, 16, 16 }, "FULLSCREEN", &fullscreen);
-  if (fullscreen != state.fullscreen)
-    actions.fullscreenChanged = true;
-  r = l.Row (22.0f);
+  const float third = r.width / 3.0f;
+  bool vsync = settings.vsync;
+  GuiCheckBox ({ r.x, r.y + 3, 16, 16 }, "VSYNC", &vsync);
+  if (vsync != settings.vsync)
+    {
+      settings.vsync = vsync;
+      actions.vsyncChanged = true;
+    }
   bool music = state.music;
-  GuiCheckBox ({ r.x, r.y + 3, 16, 16 }, "MUSIC", &music);
+  GuiCheckBox ({ r.x + third, r.y + 3, 16, 16 }, "MUSIC", &music);
   if (music != state.music)
     actions.musicChanged = true;
-  r = l.Row (22.0f);
-  GuiCheckBox ({ r.x, r.y + 3, 16, 16 }, "PLAY INTRO AT START", &settings.playIntro);
+  GuiCheckBox ({ r.x + 2.0f * third, r.y + 3, 16, 16 }, "PLAY INTRO",
+               &settings.playIntro);
 
   l.y += 8.0f;
   r = l.Row (30.0f);
   if (GuiButton (r, "#6#SAVE SETTINGS TO CONFIG.INI"))
     actions.saveSettings = true;
+
+  // Window sizes that fit on the monitor plus the current one (it may come
+  // from config.ini or from resizing the window by hand). Drawn last, so
+  // the open list covers the other controls.
+  GuiUnlock ();
+  const int monitor = GetCurrentMonitor ();
+  const int monitorWidth = GetMonitorWidth (monitor);
+  const int monitorHeight = GetMonitorHeight (monitor);
+  std::vector<std::pair<int, int>> sizes;
+  for (const auto &size : WindowSizes)
+    {
+      if (size[0] <= monitorWidth && size[1] <= monitorHeight)
+        sizes.emplace_back (size[0], size[1]);
+    }
+  const std::pair<int, int> current{ settings.width, settings.height };
+  if (std::find (sizes.begin (), sizes.end (), current) == sizes.end ())
+    {
+      sizes.push_back (current);
+      std::sort (sizes.begin (), sizes.end ());
+    }
+  std::string items;
+  int active = 0;
+  for (size_t i = 0; i < sizes.size (); i++)
+    {
+      if (i > 0)
+        items += ";";
+      items += std::to_string (sizes[i].first) + " x "
+               + std::to_string (sizes[i].second);
+      if (sizes[i] == current)
+        active = static_cast<int> (i);
+    }
+  const int before = active;
+  GuiSetStyle (DROPDOWNBOX, DROPDOWN_ROLL_UP, 1);
+  if (GuiDropdownBox (sizeRow, items.c_str (), &active, sizeEdit))
+    sizeEdit = !sizeEdit;
+  GuiSetStyle (DROPDOWNBOX, DROPDOWN_ROLL_UP, 0);
+  if (active != before && active >= 0
+      && active < static_cast<int> (sizes.size ()))
+    {
+      settings.width = sizes[active].first;
+      settings.height = sizes[active].second;
+      actions.windowSizeChanged = true;
+    }
 }

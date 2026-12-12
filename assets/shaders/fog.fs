@@ -8,7 +8,6 @@
 in vec2 fragTexCoord;
 uniform sampler2D texture0; // scene depth
 uniform mat4 invViewProj;
-uniform vec3 cameraPos;
 uniform float density;       // extinction at floor level (per world unit)
 uniform float heightFalloff; // how fast the fog thins out with height
 uniform vec3 ambientLight;
@@ -41,10 +40,15 @@ float Phase(float cosTheta)
 void main()
 {
     float depth = texture(texture0, fragTexCoord).r;
-    vec4 world = invViewProj * vec4(fragTexCoord * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+    vec2 ndc = fragTexCoord * 2.0 - 1.0;
+    vec4 world = invViewProj * vec4(ndc, depth * 2.0 - 1.0, 1.0);
     world.xyz /= world.w;
+    // The ray starts on the near plane: right at the camera in perspective,
+    // a different point for every pixel in an orthographic view
+    vec4 start = invViewProj * vec4(ndc, -1.0, 1.0);
+    vec3 origin = start.xyz / start.w;
 
-    vec3 ray = world.xyz - cameraPos;
+    vec3 ray = world.xyz - origin;
     float rayLength = max(length(ray), 1e-4);
     vec3 dir = ray / rayLength;
     float dist = min(rayLength, MAX_DISTANCE);
@@ -55,7 +59,7 @@ void main()
     float transmittance = 1.0;
     for (int i = 0; i < STEPS; i++)
     {
-        vec3 p = cameraPos + dir * ((float(i) + jitter) * stepLength);
+        vec3 p = origin + dir * ((float(i) + jitter) * stepLength);
         float sigma = density * exp(-max(p.y, 0.0) * heightFalloff);
 
         vec3 light = ambientLight;

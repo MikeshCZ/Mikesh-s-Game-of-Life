@@ -33,7 +33,6 @@ PostProcess::Load (const char *shaderDirectory)
     }
 
   locFogInvViewProj = GetShaderLocation (fogShader, "invViewProj");
-  locFogCameraPos = GetShaderLocation (fogShader, "cameraPos");
   locFogDensity = GetShaderLocation (fogShader, "density");
   locFogFalloff = GetShaderLocation (fogShader, "heightFalloff");
   locFogAmbient = GetShaderLocation (fogShader, "ambientLight");
@@ -248,8 +247,6 @@ PostProcess::Present (const PostSettings &settings, const FogFrame &fogFrame)
       int count = std::min (fogFrame.lightCount, FogFrame::MaxLights);
       SetShaderValueMatrix (fogShader, locFogInvViewProj,
                             fogFrame.invViewProjection);
-      SetShaderValue (fogShader, locFogCameraPos, &fogFrame.cameraPosition,
-                      SHADER_UNIFORM_VEC3);
       SetShaderValue (fogShader, locFogDensity, &fogFrame.density,
                       SHADER_UNIFORM_FLOAT);
       SetShaderValue (fogShader, locFogFalloff, &fogFrame.heightFalloff,

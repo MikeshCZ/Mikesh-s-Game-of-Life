@@ -12,7 +12,8 @@ enum class ViewMode
 // Camera input handling for the orbit and free flight modes.
 //
 // Orbit: right mouse drag rotates, middle mouse drag (or Shift + right drag)
-//        pans, mouse wheel zooms.
+//        pans, mouse wheel zooms, a middle click picks a new pivot (see
+//        TakePivotClick). Optionally with an orthographic projection.
 // Fly:   hold the right mouse button to look around, WASD to move, E/Q up
 //        and down, Shift faster, Ctrl slower, mouse wheel changes the speed.
 // Cinematic: follows a looping spline; moving or looking around takes over
@@ -49,6 +50,37 @@ public:
   // True while the right mouse button controls the view
   bool IsLooking () const { return looking; }
 
+  // Orthographic projection (used in the orbit mode only)
+  void SetOrthographic (bool enabled);
+  bool Orthographic () const { return orthographic; }
+  // Is the current camera orthographic?
+  bool UsesOrthographic () const
+  {
+    return orthographic && mode == ViewMode::Orbit;
+  }
+
+  // Middle mouse click (without dragging) since the last call: the screen
+  // position. The caller finds the point under it and calls SetPivot.
+  bool TakePivotClick (Vector2 &screenPosition);
+  // Orbit around this point from now on. The view doesn't move: the pivot
+  // may lie off the middle of the screen, rotating and zooming keep it in
+  // its place.
+  void SetPivot (Vector3 point);
+  Vector3 Pivot () const { return pivot; }
+  // How visible the pivot marker should be (0..1): while rotating or
+  // panning and shortly after
+  float PivotMarker () const;
+  // Turn smoothly so the camera looks from this direction (from the pivot
+  // towards the eye), e.g. (0, 0, 1) = from the front, with the pivot in the
+  // middle of the screen. Views straight from above or below keep the
+  // current heading, rounded to 90 degrees.
+  void ViewFrom (Vector3 direction);
+  // Rotate the orbit by these angles (radians), e.g. dragging the view cube
+  void Rotate (float deltaYaw, float deltaPitch);
+
+  float Yaw () const { return yaw; }
+  float Pitch () const { return pitch; }
+
   // Multiply the orbit distance (zoom in < 1 < zoom out)
   void Zoom (float factor) { distance *= factor; }
   // View direction in radians
@@ -65,12 +97,32 @@ public:
   void SetFov (float degrees) { fovy = degrees; }
 
   Camera3D GetCamera () const;
+  // Eye of the perspective view (the orthographic camera sits further back)
   Vector3 Position () const;
   Vector3 Forward () const;
+  // Screen up and right directions of the camera (valid straight up/down)
+  Vector3 Up () const;
+  Vector3 Right () const;
 
 private:
-  // Orbit distance shortened so the eye stays inside the bounds
-  float EffectiveDistance () const;
+  // How far from `from` along the unit vector `back` the eye may go to stay
+  // inside the bounds (at most `wanted`)
+  float FreeDistance (Vector3 from, Vector3 back, float wanted) const;
+  // Eye relative to the pivot, before keeping it inside the bounds
+  Vector3 OrbitOffset () const;
+  // Factor (<= 1) that keeps the orbiting eye inside the bounds
+  float OrbitScale () const;
+  // Multiply the distance and the offsets (zoom towards the pivot)
+  void ScaleOrbit (float factor);
+  // Height of the orthographic view, matching the perspective framing of
+  // the pivot at the orbit distance
+  float OrthoHeight () const;
+  // How far behind the pivot the orthographic camera sits
+  float OrthoEyeDistance () const;
+  // Smooth move of the orbit to a new pose
+  // (also moves the pivot to the middle of the screen)
+  void StartAnimation (float newYaw, float newPitch);
+  void UpdateAnimation (float dt);
   // Nearest point inside the orbit sphere
   Vector3 ClampToSphere (Vector3 point) const;
   void UpdateOrbit (float dt, Vector2 mouseDelta, float wheel, bool mouse);
@@ -93,7 +145,12 @@ private:
 
   // Orbit
   Vector3 pivot{ 0, 0, 0 };
-  float distance = 70.0f;
+  float distance = 70.0f; // along the view direction
+  // Eye offset from the line through the pivot along the view direction
+  // (camera right / up): the pivot is off the middle of the screen
+  float offsetRight = 0.0f;
+  float offsetUp = 0.0f;
+  float markerTime = 0.0f;
   bool autoRotate = false;
 
   // Fly
@@ -126,4 +183,21 @@ private:
   bool looking = false;
   bool panning = false;
   bool skipMouseDelta = false;
+
+  bool orthographic = false;
+
+  // Middle click detection
+  bool middleDown = false;
+  Vector2 middleStart{ 0, 0 };
+  float middleTravel = 0.0f;
+  Vector3 middlePivot{ 0, 0, 0 }; // pivot when the button went down
+  bool pivotClick = false;
+  Vector2 pivotClickPosition{ 0, 0 };
+
+  // Animation of the orbit (view cube, new pivot)
+  bool animating = false;
+  float animationTime = 0.0f;
+  float startYaw = 0.0f, endYaw = 0.0f;
+  float startPitch = 0.0f, endPitch = 0.0f;
+  float startOffsetRight = 0.0f, startOffsetUp = 0.0f;
 };

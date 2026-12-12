@@ -21,8 +21,8 @@ struct FogFrame
   float density = 0.0005f;     // extinction at floor level
   float heightFalloff = 0.025f;
   Vector3 ambient{ 0.0004f, 0.0005f, 0.0008f };
+  // Of the scene camera; the rays start on its near plane
   Matrix invViewProjection{};
-  Vector3 cameraPosition{};
   int lightCount = 0;
   Vector3 lightPositions[MaxLights]{};
   Vector3 lightColors[MaxLights]{};
@@ -109,7 +109,6 @@ private:
   int locCompVignette = -1;
   int locCompTime = -1;
   int locFogInvViewProj = -1;
-  int locFogCameraPos = -1;
   int locFogDensity = -1;
   int locFogFalloff = -1;
   int locFogAmbient = -1;

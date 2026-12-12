@@ -58,12 +58,15 @@ struct UiActions
   int cameraMode = -1;        // requested ViewMode (index), -1 = keep
   bool autoRotate = false;    // toggle auto rotation
   bool resetCamera = false;
+  bool toggleOrthographic = false;
   bool labLightChanged = false;
   bool cellLightChanged = false;
   bool transitionsChanged = false;
   bool musicChanged = false;
   bool fullscreenChanged = false;
   bool fpsChanged = false;    // settings.fps was changed
+  bool vsyncChanged = false;  // settings.vsync was changed
+  bool windowSizeChanged = false; // settings.width / height were changed
   bool saveSettings = false;
 };
 
@@ -133,13 +136,14 @@ private:
   void RuleChanged (UiState &state, UiActions &actions);
 
   Font font{};
-  Rectangle helpBounds{ 60, 60, 760, 480 };
+  Rectangle helpBounds{ 60, 60, 760, 580 };
   bool dragHelp = false;
   Vector2 dragOffset{};
 
   bool presetEdit = false;
   bool ruleTextEdit = false;
   bool statesEdit = false;
+  bool sizeEdit = false; // window size list open
   char ruleText[160]{};
   bool ruleTextError = false;
   std::string presetItems;

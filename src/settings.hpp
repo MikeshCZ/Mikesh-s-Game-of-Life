@@ -35,7 +35,6 @@ struct Settings
   int fps = 0;           // frame rate limit, 0 = unlimited (vsync decides)
   bool vsync = true;
   bool fullscreen = false;
-  bool msaa = true;      // 4x multisample anti-aliasing
   bool music = true;
   bool playIntro = true;
 

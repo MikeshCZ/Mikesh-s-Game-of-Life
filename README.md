@@ -156,11 +156,13 @@ Press `F1` in the game for this list and `Esc` for the control panel.
 | `Shift` + `Left mouse` | Remove cells |
 | `V` | Orbit camera / free flight / cinematic flythrough |
 | `Right mouse` | Look around / rotate the orbit |
-| `Middle mouse` | Pan the orbit |
+| `Middle mouse` | Pan the orbit; a click (without dragging) makes the point under the mouse the new pivot, the view stays and rotating and zooming then go around it |
 | `Mouse wheel` | Zoom / flight speed |
 | `W` `A` `S` `D`, `E` `Q` | Fly, up and down (`Shift` faster, `Ctrl` slower) |
 | `O` | Automatic rotation (orbit) |
 | `H` | Reset the camera |
+| `P` or `Numpad 5` | Perspective / orthographic view (orbit) |
+| `Numpad 1` / `3` / `7` | View from the front / right / top (`Ctrl` = the opposite side) |
 | `X` | X-ray view |
 | `C` | Section: off / cut / slice |
 | `Shift` + `C` | Section axis X / Y / Z |
@@ -173,6 +175,8 @@ Press `F1` in the game for this list and `Esc` for the control panel.
 | `F2` | Hide the interface (for screenshots and videos) |
 | `Esc` | Control panel |
 | `F10` | Exit |
+
+The view cube in the top right corner turns with the camera. Click a face, an edge or a corner to look from there, drag it to rotate the view. The buttons below it reset the view and switch between the perspective and the orthographic projection. The X, Y and Z axes match the section axes.
 
 When the grid is empty, new cells are drawn on the section plane (if a section is shown) or on the middle plane of the cube facing the camera. A one cell thick slice therefore works as a 2D drawing layer, just like the original Game of Life.
 
@@ -187,13 +191,13 @@ When the grid is empty, new cells are drawn on the section plane (if a section i
 
 ## Config file
 
-The start-up settings live in `config.ini` next to the executable (`bin/Debug` or `bin/Release`). The file is created on the first start and new keys are added automatically. `SAVE SETTINGS` in the GFX tab writes the current state into it. Values outside the allowed range are clamped when the game starts; the ranges are the same as the sliders in the control panel. `width`, `height`, `vsync` and `msaa` can only be set in the file.
+The start-up settings live in `config.ini` next to the executable (`bin/Debug` or `bin/Release`). The file is created on the first start and new keys are added automatically. `SAVE SETTINGS` in the GFX tab writes the current state into it. Values outside the allowed range are clamped when the game starts; the ranges are the same as the sliders in the control panel. Everything in the file can also be set in the control panel.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `width`, `height` | 1600, 900 | Window size |
+| `width`, `height` | 1600, 900 | Window size (in window mode) |
 | `fps` | 0 | Frame rate limit, 0 = no limit (vertical sync decides) |
-| `vsync`, `fullscreen`, `msaa` | true, false, true | Window options |
+| `vsync`, `fullscreen` | true, false | Vertical sync, borderless fullscreen (native resolution of the monitor) |
 | `music`, `playIntro` | true, true | Background music, raylib intro |
 | `gridSize` | 128 | Cells along one edge of the cube (16 - 256) |
 | `rule` | `4/4/5/M` | Rule at start-up |
@@ -222,6 +226,8 @@ Mostly for testing and making pictures:
 | `--preset N`, `--size N` | Start with preset number N (from 0) / grid size N |
 | `--cinematic`, `--no-hud` | Start the flythrough, hide the interface |
 | `--screenshot file.png --delay S` | Save a screenshot after S seconds and quit |
+| `--ortho`, `--view NAME` | Orthographic view / look from front, back, left, right, top, bottom or iso |
+| `--pivot-click X Y`, `--cube-mouse U V` | Middle click at screen point X, Y after one second / pretend the mouse is over the view cube (U, V from 0 to 1) |
 | `--seed N`, `--stop-at G` | Same random fill every time / pause at generation G (repeatable pictures) |
 
 ## Credits

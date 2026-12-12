@@ -89,7 +89,6 @@ Settings::SaveSettings (const std::string &filename) const
   file << "fps: " << fps << "\n";
   file << "vsync: " << b (vsync) << "\n";
   file << "fullscreen: " << b (fullscreen) << "\n";
-  file << "msaa: " << b (msaa) << "\n";
   file << "music: " << b (music) << "\n";
   file << "playIntro: " << b (playIntro) << "\n";
   file << "\n# Simulation\n";
@@ -153,8 +152,6 @@ Settings::LoadSettings (const std::string &filename)
             vsync = ToBool (value);
           else if (key == "fullscreen")
             fullscreen = ToBool (value);
-          else if (key == "msaa")
-            msaa = ToBool (value);
           else if (key == "music")
             music = ToBool (value);
           else if (key == "playIntro")
@@ -199,7 +196,8 @@ Settings::LoadSettings (const std::string &filename)
             invertMouseY = ToBool (value);
           else if (key == "fov")
             fov = std::stof (value);
-          // Unknown keys (e.g. from the old 2D version) are ignored
+          // Unknown keys (e.g. from the old 2D version or the removed "msaa")
+          // are ignored
         }
       catch (...)
         {

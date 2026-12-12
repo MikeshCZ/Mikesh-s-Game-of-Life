@@ -5,8 +5,12 @@
 
 namespace
 {
-constexpr float MaxPitch = 89.0f * DEG2RAD;
+constexpr float MaxPitch = 89.0f * DEG2RAD;  // mouse look
+constexpr float ViewPitch = 90.0f * DEG2RAD; // views from the view cube
 constexpr float LookSpeed = 0.0035f; // radians per pixel
+constexpr float AnimationDuration = 0.45f; // seconds
+constexpr float MarkerDuration = 1.0f;     // pivot marker fade out
+
 
 Vector3
 DirectionFrom (float yaw, float pitch)
@@ -120,8 +124,10 @@ void
 CameraController::ResetView ()
 {
   mode = ViewMode::Orbit;
+  animating = false;
   pivot = sceneCenter;
   distance = sceneSize * 1.9f;
+  offsetRight = offsetUp = 0.0f;
   yaw = -2.2f;
   pitch = -0.38f;
   velocity = { 0, 0, 0 };
@@ -157,16 +163,15 @@ CameraController::ClampToSphere (Vector3 point) const
 }
 
 float
-CameraController::EffectiveDistance () const
+CameraController::FreeDistance (Vector3 from, Vector3 back, float wanted) const
 {
-  Vector3 back = Vector3Negate (Forward ());
-  float limit = distance;
+  float limit = wanted;
   if (hasSphere)
     {
       // Ray from the pivot backwards to the eye: where does it leave the
       // sphere? (|m + t * back| = r, m = pivot - center). A pivot outside
       // the sphere (after free flight into a corner) keeps just the box.
-      Vector3 m = Vector3Subtract (pivot, sphereCenter);
+      Vector3 m = Vector3Subtract (from, sphereCenter);
       float b = Vector3DotProduct (m, back);
       float c = Vector3DotProduct (m, m) - sphereRadius * sphereRadius;
       if (c <= 0.0f)
@@ -178,7 +183,7 @@ CameraController::EffectiveDistance () const
   if (!hasBounds)
     return limit;
   // ... and where does it leave the box (floor and ceiling)?
-  const float p[3] = { pivot.x, pivot.y, pivot.z };
+  const float p[3] = { from.x, from.y, from.z };
   const float d[3] = { back.x, back.y, back.z };
   const float lo[3] = { boundsMin.x, boundsMin.y, boundsMin.z };
   const float hi[3] = { boundsMax.x, boundsMax.y, boundsMax.z };
@@ -193,9 +198,80 @@ CameraController::EffectiveDistance () const
 }
 
 Vector3
+CameraController::OrbitOffset () const
+{
+  return Vector3Add (Vector3Add (Vector3Scale (Right (), offsetRight),
+                                 Vector3Scale (Up (), offsetUp)),
+                     Vector3Scale (Forward (), -distance));
+}
+
+float
+CameraController::OrbitScale () const
+{
+  Vector3 offset = OrbitOffset ();
+  float length = Vector3Length (offset);
+  if (length < 1e-4f)
+    return 1.0f;
+  return FreeDistance (pivot, Vector3Scale (offset, 1.0f / length), length)
+         / length;
+}
+
+void
+CameraController::ScaleOrbit (float factor)
+{
+  distance *= factor;
+  offsetRight *= factor;
+  offsetUp *= factor;
+}
+
+Vector3
 CameraController::Forward () const
 {
   return DirectionFrom (yaw, pitch);
+}
+
+Vector3
+CameraController::Right () const
+{
+  // From the heading alone, so it stays valid looking straight down
+  return { -std::sin (yaw), 0.0f, std::cos (yaw) };
+}
+
+Vector3
+CameraController::Up () const
+{
+  return Vector3CrossProduct (Right (), Forward ());
+}
+
+float
+CameraController::PivotMarker () const
+{
+  if (mode != ViewMode::Orbit)
+    return 0.0f;
+  return std::clamp (markerTime / (MarkerDuration * 0.5f), 0.0f, 1.0f);
+}
+
+float
+CameraController::OrthoEyeDistance () const
+{
+  // Deepest corner of the scene cube behind the pivot
+  Vector3 back = Vector3Negate (Forward ());
+  float deepest = 0.0f;
+  for (int i = 0; i < 8; i++)
+    {
+      Vector3 corner{ sceneCenter.x + ((i & 1) ? 0.5f : -0.5f) * sceneSize,
+                      sceneCenter.y + ((i & 2) ? 0.5f : -0.5f) * sceneSize,
+                      sceneCenter.z + ((i & 4) ? 0.5f : -0.5f) * sceneSize };
+      deepest = std::max (
+          deepest, Vector3DotProduct (Vector3Subtract (corner, pivot), back));
+    }
+  return deepest + sceneSize * 0.1f;
+}
+
+float
+CameraController::OrthoHeight () const
+{
+  return 2.0f * distance * std::tan (0.5f * fovy * DEG2RAD);
 }
 
 Vector3
@@ -205,8 +281,8 @@ CameraController::Position () const
     return cinematicEye;
   if (mode == ViewMode::Orbit)
     {
-      return Vector3Subtract (pivot,
-                              Vector3Scale (Forward (), EffectiveDistance ()));
+      // Shortened as a whole, so the pivot stays where it is on the screen
+      return Vector3Add (pivot, Vector3Scale (OrbitOffset (), OrbitScale ()));
     }
   return position;
 }
@@ -215,15 +291,143 @@ Camera3D
 CameraController::GetCamera () const
 {
   Camera3D camera{};
+  if (UsesOrthographic ())
+    {
+      // Just behind the whole cell cube, so nothing of it gets clipped and
+      // the rig under the ceiling doesn't get in the way; fovy is the view
+      // height
+      Vector3 axis = Vector3Add (pivot,
+                                 Vector3Add (Vector3Scale (Right (), offsetRight),
+                                             Vector3Scale (Up (), offsetUp)));
+      Vector3 back = Vector3Negate (Forward ());
+      camera.position = Vector3Add (
+          axis, Vector3Scale (back, FreeDistance (axis, back, OrthoEyeDistance ())));
+      camera.target = Vector3Add (camera.position, Forward ());
+      camera.up = Up ();
+      camera.fovy = OrthoHeight ();
+      camera.projection = CAMERA_ORTHOGRAPHIC;
+      return camera;
+    }
   camera.position = Position ();
   camera.target = mode == ViewMode::Cinematic
                       ? cinematicTarget
                       : Vector3Add (camera.position, Forward ());
-  camera.up = { 0.0f, 1.0f, 0.0f };
+  camera.up = mode == ViewMode::Cinematic ? Vector3{ 0.0f, 1.0f, 0.0f } : Up ();
   // The cinematic path was framed for 50 degrees at the default 60
   camera.fovy = mode == ViewMode::Cinematic ? fovy * (50.0f / 60.0f) : fovy;
   camera.projection = CAMERA_PERSPECTIVE;
   return camera;
+}
+
+void
+CameraController::SetOrthographic (bool enabled)
+{
+  if (enabled == orthographic)
+    return;
+  // The orthographic view uses the orbit distance for its size: start from
+  // the distance actually seen, so the framing stays the same
+  if (enabled && mode == ViewMode::Orbit)
+    ScaleOrbit (OrbitScale ());
+  orthographic = enabled;
+}
+
+bool
+CameraController::TakePivotClick (Vector2 &screenPosition)
+{
+  if (!pivotClick)
+    return false;
+  pivotClick = false;
+  screenPosition = pivotClickPosition;
+  return true;
+}
+
+void
+CameraController::StartAnimation (float newYaw, float newPitch)
+{
+  // Turn the short way round
+  float delta = std::remainder (newYaw - yaw, 2.0f * PI);
+  startYaw = yaw;
+  endYaw = yaw + delta;
+  startPitch = pitch;
+  endPitch = std::clamp (newPitch, -ViewPitch, ViewPitch);
+  startOffsetRight = offsetRight;
+  startOffsetUp = offsetUp;
+  animationTime = 0.0f;
+  animating = true;
+  autoRotate = false;
+}
+
+void
+CameraController::UpdateAnimation (float dt)
+{
+  animationTime += dt;
+  float t = std::min (animationTime / AnimationDuration, 1.0f);
+  float s = t * t * (3.0f - 2.0f * t);
+  yaw = startYaw + (endYaw - startYaw) * s;
+  pitch = startPitch + (endPitch - startPitch) * s;
+  // The pivot moves to the middle of the screen
+  offsetRight = startOffsetRight * (1.0f - s);
+  offsetUp = startOffsetUp * (1.0f - s);
+  markerTime = MarkerDuration;
+  if (t >= 1.0f)
+    {
+      animating = false;
+      yaw = std::remainder (yaw, 2.0f * PI);
+    }
+}
+
+void
+CameraController::SetPivot (Vector3 point)
+{
+  if (mode != ViewMode::Orbit)
+    SetMode (ViewMode::Orbit);
+  animating = false;
+  // Keep the camera exactly where it is: the eye's offset from the new
+  // pivot in the camera's own axes
+  const Camera3D camera = GetCamera ();
+  Vector3 offset = Vector3Subtract (camera.position, point);
+  const float depth = -Vector3DotProduct (offset, Forward ());
+  if (!orthographic && depth < sceneSize * 0.01f)
+    return; // at or behind the camera
+  pivot = point;
+  offsetRight = Vector3DotProduct (offset, Right ());
+  offsetUp = Vector3DotProduct (offset, Up ());
+  // (the orthographic view keeps its size, which is the distance)
+  if (!orthographic)
+    distance = depth;
+  markerTime = MarkerDuration;
+}
+
+void
+CameraController::ViewFrom (Vector3 direction)
+{
+  if (mode != ViewMode::Orbit)
+    SetMode (ViewMode::Orbit);
+  Vector3 d = Vector3Normalize (direction);
+  float newYaw = yaw;
+  if (std::fabs (d.x) > 1e-4f || std::fabs (d.z) > 1e-4f)
+    {
+      // Looking towards -d
+      newYaw = std::atan2 (-d.z, -d.x);
+    }
+  else
+    {
+      // Straight from above / below: keep the heading, rounded to a side
+      newYaw = std::round (yaw / (0.5f * PI)) * (0.5f * PI);
+    }
+  float newPitch = std::asin (std::clamp (-d.y, -1.0f, 1.0f));
+  StartAnimation (newYaw, newPitch);
+}
+
+void
+CameraController::Rotate (float deltaYaw, float deltaPitch)
+{
+  if (mode != ViewMode::Orbit)
+    SetMode (ViewMode::Orbit);
+  animating = false;
+  yaw += deltaYaw;
+  pitch = std::clamp (pitch + deltaPitch, -ViewPitch, ViewPitch);
+  markerTime = MarkerDuration;
 }
 
 void
@@ -233,6 +437,9 @@ CameraController::SetMode (ViewMode newMode)
     {
       return;
     }
+  animating = false;
+  // Free flight and the cinematic path don't handle looking straight down
+  pitch = std::clamp (pitch, -MaxPitch, MaxPitch);
   if (mode == ViewMode::Cinematic)
     {
       // Continue from where the flight is now
@@ -262,7 +469,7 @@ CameraController::SetMode (ViewMode newMode)
     {
       // Keep the exact view, just start flying from the orbit eye
       position = Position ();
-      distance = EffectiveDistance ();
+      distance *= OrbitScale ();
       velocity = { 0, 0, 0 };
     }
   else if (mode != ViewMode::Cinematic || newMode == ViewMode::Orbit)
@@ -272,6 +479,7 @@ CameraController::SetMode (ViewMode newMode)
       float d = Vector3Distance (position, sceneCenter);
       distance = std::max (d, sceneSize * 0.1f);
       pivot = Vector3Add (position, Vector3Scale (Forward (), distance));
+      offsetRight = offsetUp = 0.0f;
     }
   mode = newMode;
 }
@@ -345,10 +553,33 @@ CameraController::Update (float dt, bool mouseAllowed, bool keyboardAllowed,
           skipMouseDelta = true; // the first delta after locking jumps
         }
     }
-  if (!panning && mouseAllowed && mode == ViewMode::Orbit
-      && IsMouseButtonPressed (MOUSE_BUTTON_MIDDLE))
+  // Middle button: dragging pans the orbit, a click without moving picks
+  // a new pivot
+  if (mouseAllowed && IsMouseButtonPressed (MOUSE_BUTTON_MIDDLE))
     {
-      panning = true;
+      middleDown = true;
+      middleStart = GetMousePosition ();
+      middleTravel = 0.0f;
+      middlePivot = pivot;
+      if (!panning && mode == ViewMode::Orbit)
+        panning = true;
+    }
+  if (middleDown)
+    {
+      middleTravel = std::max (
+          middleTravel, Vector2Distance (middleStart, GetMousePosition ()));
+      if (!IsMouseButtonDown (MOUSE_BUTTON_MIDDLE))
+        {
+          middleDown = false;
+          if (middleTravel < 4.0f && mode != ViewMode::Cinematic)
+            {
+              pivotClick = true;
+              pivotClickPosition = middleStart;
+              // Undo the tiny pan of the click
+              if (mode == ViewMode::Orbit)
+                pivot = middlePivot;
+            }
+        }
     }
   if (looking && !IsMouseButtonDown (MOUSE_BUTTON_RIGHT))
     {
@@ -360,6 +591,8 @@ CameraController::Update (float dt, bool mouseAllowed, bool keyboardAllowed,
     {
       panning = false;
     }
+
+  markerTime = std::max (markerTime - dt, 0.0f);
 
   Vector2 mouseDelta = GetMouseDelta ();
   if (skipMouseDelta)
@@ -375,7 +608,15 @@ CameraController::Update (float dt, bool mouseAllowed, bool keyboardAllowed,
     }
   else if (mode == ViewMode::Orbit)
     {
-      UpdateOrbit (dt, mouseDelta, wheel, mouseAllowed);
+      // Taking over the camera stops an animation
+      if (animating
+          && (looking || wheel != 0.0f
+              || (panning && middleTravel >= 4.0f)))
+        animating = false;
+      if (animating)
+        UpdateAnimation (dt);
+      else
+        UpdateOrbit (dt, mouseDelta, wheel, mouseAllowed);
     }
   else
     {
@@ -392,19 +633,22 @@ CameraController::UpdateOrbit (float dt, Vector2 mouseDelta, float wheel,
       float ySign = invertY ? -1.0f : 1.0f;
       yaw += mouseDelta.x * LookSpeed * sensitivity;
       pitch -= mouseDelta.y * LookSpeed * sensitivity * ySign;
+      pitch = std::clamp (pitch, -MaxPitch, MaxPitch);
     }
   else if (autoRotate)
     {
       yaw += dt * 0.12f;
     }
-  pitch = std::clamp (pitch, -MaxPitch, MaxPitch);
+  // (views from the view cube may look straight up or down)
+  pitch = std::clamp (pitch, -ViewPitch, ViewPitch);
+
+  if (looking || panning)
+    markerTime = MarkerDuration;
 
   if (panning && mouse)
     {
-      Vector3 forward = Forward ();
-      Vector3 right = Vector3Normalize (
-          Vector3CrossProduct (forward, { 0.0f, 1.0f, 0.0f }));
-      Vector3 up = Vector3CrossProduct (right, forward);
+      Vector3 right = Right ();
+      Vector3 up = Up ();
       float k = distance * 0.0016f;
       pivot = Vector3Add (pivot, Vector3Scale (right, -mouseDelta.x * k));
       pivot = Vector3Add (pivot, Vector3Scale (up, mouseDelta.y * k));
@@ -416,10 +660,15 @@ CameraController::UpdateOrbit (float dt, Vector2 mouseDelta, float wheel,
   if (wheel != 0.0f)
     {
       // Start from the distance actually used, so zooming in after zooming
-      // out against the walls reacts right away
-      distance = std::min (distance, EffectiveDistance ());
-      distance *= std::pow (0.88f, wheel);
-      distance = std::clamp (distance, sceneSize * 0.05f, sceneSize * 8.0f);
+      // out against the walls reacts right away (the orthographic view is
+      // not limited by the walls)
+      if (!orthographic)
+        ScaleOrbit (std::min (OrbitScale (), 1.0f));
+      // Towards the pivot: offsets shrink with the distance, so the pivot
+      // stays where it is on the screen
+      float wanted = std::clamp (distance * std::pow (0.88f, wheel),
+                                 sceneSize * 0.05f, sceneSize * 8.0f);
+      ScaleOrbit (wanted / distance);
     }
 }
 
@@ -443,8 +692,7 @@ CameraController::UpdateFly (float dt, Vector2 mouseDelta, float wheel,
     }
 
   Vector3 forward = Forward ();
-  Vector3 right = Vector3Normalize (
-      Vector3CrossProduct (forward, { 0.0f, 1.0f, 0.0f }));
+  Vector3 right = Right ();
   Vector3 wish{ 0, 0, 0 };
   if (keyboard)
     {

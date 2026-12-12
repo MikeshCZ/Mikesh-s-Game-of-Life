@@ -9,6 +9,7 @@
 #include "settings.hpp"
 #include "thread_pool.hpp"
 #include "ui.hpp"
+#include "view_cube.hpp"
 #include "world.hpp"
 #include <algorithm>
 #include <cmath>
@@ -128,7 +129,53 @@ struct DevOptions
   int sectionPos = -1;
   unsigned int seed = 0;  // random fill seed, 0 = random
   long long stopAt = -1;  // pause the simulation at this generation
+  bool ortho = false;
+  std::string view;       // view from: front, back, left, right, top, ...
+  Vector2 pivotClick{ -1.0f, -1.0f }; // middle click here after 1 second
+  Vector2 cubeMouse{ -1.0f, -1.0f };  // pretend the mouse is here: 0..1
+                                      // across the view cube
 };
+
+// Small reticle where the orbit pivot is (alpha 0..1)
+void
+DrawPivotMarker (Vector2 p, float alpha)
+{
+  const Color color = Fade ({ 130, 225, 245, 255 }, alpha);
+  const Color shadow = Fade (BLACK, 0.5f * alpha);
+  DrawRing (p, 7.0f, 10.0f, 0.0f, 360.0f, 32, shadow);
+  DrawRing (p, 7.5f, 9.0f, 0.0f, 360.0f, 32, color);
+  DrawCircleV (p, 2.0f, color);
+  for (int k = 0; k < 4; k++)
+    {
+      Vector2 d{ k == 0 ? 1.0f : (k == 1 ? -1.0f : 0.0f),
+                 k == 2 ? 1.0f : (k == 3 ? -1.0f : 0.0f) };
+      DrawLineEx (Vector2Add (p, Vector2Scale (d, 12.0f)),
+                  Vector2Add (p, Vector2Scale (d, 17.0f)), 1.5f, color);
+    }
+}
+
+// Direction a named view looks from (see ViewCube), false when unknown
+bool
+NamedView (const std::string &name, Vector3 &direction)
+{
+  if (name == "front")
+    direction = { 0, 0, 1 };
+  else if (name == "back")
+    direction = { 0, 0, -1 };
+  else if (name == "right")
+    direction = { 1, 0, 0 };
+  else if (name == "left")
+    direction = { -1, 0, 0 };
+  else if (name == "top")
+    direction = { 0, 1, 0 };
+  else if (name == "bottom")
+    direction = { 0, -1, 0 };
+  else if (name == "iso")
+    direction = { 1, 1, 1 };
+  else
+    return false;
+  return true;
+}
 
 DevOptions
 ParseArguments (int argc, char **argv)
@@ -142,6 +189,20 @@ ParseArguments (int argc, char **argv)
         o.screenshot = argv[++i];
       else if (arg == "--delay" && hasValue)
         o.delay = static_cast<float> (std::atof (argv[++i]));
+      else if (arg == "--ortho")
+        o.ortho = true;
+      else if (arg == "--view" && hasValue)
+        o.view = argv[++i];
+      else if (arg == "--pivot-click" && i + 2 < argc)
+        {
+          o.pivotClick.x = static_cast<float> (std::atof (argv[++i]));
+          o.pivotClick.y = static_cast<float> (std::atof (argv[++i]));
+        }
+      else if (arg == "--cube-mouse" && i + 2 < argc)
+        {
+          o.cubeMouse.x = static_cast<float> (std::atof (argv[++i]));
+          o.cubeMouse.y = static_cast<float> (std::atof (argv[++i]));
+        }
       else if (arg == "--seed" && hasValue)
         o.seed = static_cast<unsigned int> (std::strtoul (argv[++i], nullptr, 10));
       else if (arg == "--stop-at" && hasValue)
@@ -248,8 +309,6 @@ main (int argc, char **argv)
   // ##################
 
   unsigned int flags = FLAG_WINDOW_RESIZABLE | FLAG_WINDOW_HIGHDPI;
-  if (settings.msaa)
-    flags |= FLAG_MSAA_4X_HINT;
   if (settings.vsync)
     flags |= FLAG_VSYNC_HINT;
   SetConfigFlags (flags);
@@ -382,10 +441,50 @@ main (int argc, char **argv)
     camera.SetMode (ViewMode::Fly);
   if (dev.cinematic)
     camera.SetMode (ViewMode::Cinematic);
+  camera.SetOrthographic (dev.ortho);
+  {
+    Vector3 direction;
+    if (NamedView (dev.view, direction))
+      camera.ViewFrom (direction);
+  }
   state.hudHidden = dev.noHud;
 
   Ui ui;
   ui.Init ();
+  ViewCube viewCube;
+  viewCube.Load ();
+
+  // Point under a screen position for a new orbit pivot: the first shown
+  // cell, otherwise the floor, walls or ceiling of the hall
+  auto pickPivot = [&] (Vector2 screen, const Camera3D &view) {
+    Ray ray = GetScreenToWorldRay (screen, view);
+    const float cell = cells.CellSize ();
+    CellHit hit;
+    Vector3 origin = Vector3Scale (Vector3Subtract (ray.position, GridOrigin),
+                                   1.0f / cell);
+    if (world->Raycast (origin, ray.direction,
+                        static_cast<float> (world->Size ()) * 8.0f, hit))
+      {
+        return Vector3Add (ray.position,
+                           Vector3Scale (ray.direction, hit.distance * cell));
+      }
+    // Leaving the box of the hall
+    const Vector3 lo = lab.BoundsMin ();
+    const Vector3 hi = lab.BoundsMax ();
+    const float p[3] = { ray.position.x, ray.position.y, ray.position.z };
+    const float d[3] = { ray.direction.x, ray.direction.y, ray.direction.z };
+    const float low[3] = { lo.x, lo.y, lo.z };
+    const float high[3] = { hi.x, hi.y, hi.z };
+    float t = 1e9f;
+    for (int a = 0; a < 3; a++)
+      {
+        if (std::fabs (d[a]) < 1e-6f)
+          continue;
+        t = std::min (t, ((d[a] > 0.0f ? high[a] : low[a]) - p[a]) / d[a]);
+      }
+    t = std::max (t, 0.0f);
+    return Vector3Add (ray.position, Vector3Scale (ray.direction, t));
+  };
   float elapsed = 0.0f;
   bool mouseCapturedByUi = false; // left button went down over the UI
 
@@ -427,7 +526,9 @@ main (int argc, char **argv)
       // -----------------
 
       const Vector2 mouse = GetMousePosition ();
-      const bool uiWantsMouse = ui.WantsMouse (mouse, state);
+      const bool panelWantsMouse = ui.WantsMouse (mouse, state);
+      const bool cubeWantsMouse = !state.hudHidden && viewCube.WantsMouse (mouse);
+      const bool uiWantsMouse = panelWantsMouse || cubeWantsMouse;
       if (IsMouseButtonPressed (MOUSE_BUTTON_LEFT))
         mouseCapturedByUi = uiWantsMouse;
       if (!IsMouseButtonDown (MOUSE_BUTTON_LEFT))
@@ -522,6 +623,18 @@ main (int argc, char **argv)
             actions.autoRotate = true;
           if (IsKeyPressed (KEY_H))
             actions.resetCamera = true;
+          if (IsKeyPressed (KEY_P) || IsKeyPressed (KEY_KP_5))
+            actions.toggleOrthographic = true;
+          // Numeric keypad views as in Blender (Ctrl = the opposite side)
+          const bool ctrl = IsKeyDown (KEY_LEFT_CONTROL)
+                            || IsKeyDown (KEY_RIGHT_CONTROL);
+          const float side = ctrl ? -1.0f : 1.0f;
+          if (IsKeyPressed (KEY_KP_1))
+            camera.ViewFrom ({ 0.0f, 0.0f, side });
+          if (IsKeyPressed (KEY_KP_3))
+            camera.ViewFrom ({ side, 0.0f, 0.0f });
+          if (IsKeyPressed (KEY_KP_7))
+            camera.ViewFrom ({ 0.0f, side, 0.0f });
           if (IsKeyPressed (KEY_F))
             actions.fullscreenChanged = true;
           if (IsKeyPressed (KEY_M))
@@ -538,12 +651,45 @@ main (int argc, char **argv)
       world->SetWrapEdges (settings.wrapEdges);
       world->SetSection (state.section);
 
+      // Resizing the window by hand changes the window size in the settings
+      if (IsWindowResized () && !state.fullscreen && !IsWindowMaximized ())
+        {
+          settings.width = GetScreenWidth ();
+          settings.height = GetScreenHeight ();
+        }
       camera.SetMouseSensitivity (settings.mouseSensitivity);
       camera.SetInvertY (settings.invertMouseY);
       camera.SetFov (settings.fov);
+      if (!state.hudHidden)
+        {
+          const bool fakeMouse = dev.cubeMouse.x >= 0.0f;
+          viewCube.Update (camera,
+                           fakeMouse ? viewCube.PointInCube (dev.cubeMouse)
+                                     : mouse,
+                           fakeMouse || !panelWantsMouse);
+        }
       const bool cameraMouse = !uiWantsMouse || camera.IsLooking ();
+      const Camera3D viewBefore = camera.GetCamera ();
       camera.Update (dt, cameraMouse, !ui.IsTyping (), !alt);
+      // Middle click: the point under the mouse becomes the orbit pivot
+      Vector2 pivotClick;
+      if (camera.TakePivotClick (pivotClick))
+        camera.SetPivot (pickPivot (pivotClick, viewBefore));
+      if (dev.pivotClick.x >= 0.0f && elapsed > 1.0f)
+        {
+          camera.SetPivot (pickPivot (dev.pivotClick, viewBefore));
+          dev.pivotClick = { -1.0f, -1.0f };
+        }
       Camera3D view = camera.GetCamera ();
+      // An orthographic camera has no single eye: shading and the culling
+      // of face directions use a point far back along the view direction
+      const bool orthographic = view.projection == CAMERA_ORTHOGRAPHIC;
+      const Vector3 viewForward
+          = Vector3Normalize (Vector3Subtract (view.target, view.position));
+      const Vector3 shadingEye
+          = orthographic
+                ? Vector3Subtract (view.position, Vector3Scale (viewForward, 4000.0f))
+                : view.position;
 
       // Faces hidden inside the cell mass are culled while the camera is
       // outside of it
@@ -642,8 +788,8 @@ main (int argc, char **argv)
       // the floor plane, which also flips the triangle winding
       if (settings.reflections)
         {
-          const Vector3 mirroredCamera{ view.position.x, -view.position.y,
-                                        view.position.z };
+          const Vector3 mirroredCamera{ shadingEye.x, -shadingEye.y,
+                                        shadingEye.z };
           post.BeginReflection (Background);
           BeginMode3D (view);
           rlMultMatrixf (MatrixToFloatV (MatrixScale (1.0f, -1.0f, 1.0f)).v);
@@ -670,16 +816,16 @@ main (int argc, char **argv)
       post.BeginScene (Background);
       BeginMode3D (view);
       if (!state.xray)
-        cells.Draw (view.position, renderParams);
+        cells.Draw (shadingEye, renderParams);
       labFrame.reflectionPass = false;
-      labFrame.cameraPosition = view.position;
+      labFrame.cameraPosition = shadingEye;
       labFrame.useReflection = settings.reflections;
       labFrame.reflection = post.ReflectionTexture ();
       labFrame.targetWidth = post.Width ();
       labFrame.targetHeight = post.Height ();
       lab.Draw (labFrame);
       if (state.xray)
-        cells.Draw (view.position, renderParams);
+        cells.Draw (shadingEye, renderParams);
       if (renderParams.sectionAxis >= 0)
         {
           if (shown.mode == SectionMode::Slice)
@@ -694,13 +840,19 @@ main (int argc, char **argv)
       FogFrame fog;
       fog.enabled = settings.fogDensity > 0.0f;
       fog.density = settings.fogDensity;
-      fog.cameraPosition = view.position;
       {
         Matrix viewMatrix = MatrixLookAt (view.position, view.target, view.up);
         double aspect = static_cast<double> (post.Width ()) / post.Height ();
-        Matrix projection = MatrixPerspective (
-            view.fovy * DEG2RAD, aspect, rlGetCullDistanceNear (),
-            rlGetCullDistanceFar ());
+        // Same projection as BeginMode3D
+        const double top = view.fovy * 0.5;
+        Matrix projection
+            = orthographic
+                  ? MatrixOrtho (-top * aspect, top * aspect, -top, top,
+                                 rlGetCullDistanceNear (),
+                                 rlGetCullDistanceFar ())
+                  : MatrixPerspective (view.fovy * DEG2RAD, aspect,
+                                       rlGetCullDistanceNear (),
+                                       rlGetCullDistanceFar ());
         fog.invViewProjection
             = MatrixInvert (MatrixMultiply (viewMatrix, projection));
       }
@@ -724,7 +876,15 @@ main (int argc, char **argv)
       // Fog, bloom, tone mapping, anti-aliasing -> screen
       post.Present (postSettings, fog);
 
-      // HUD, help and control panel on top
+      // Pivot marker, view cube, HUD, help and control panel on top
+      const float marker = camera.PivotMarker ();
+      if (marker > 0.0f && !state.hudHidden
+          && Vector3DotProduct (Vector3Subtract (camera.Pivot (), view.position),
+                                viewForward)
+                 > 0.0f)
+        DrawPivotMarker (GetWorldToScreen (camera.Pivot (), view), marker);
+      if (!state.hudHidden)
+        viewCube.Draw (view, camera, actions.resetCamera);
       UiInfo info;
       info.world = world.get ();
       info.camera = &camera;
@@ -782,6 +942,8 @@ main (int argc, char **argv)
         camera.SetMode (static_cast<ViewMode> (actions.cameraMode));
       if (actions.autoRotate)
         camera.ToggleAutoRotate ();
+      if (actions.toggleOrthographic)
+        camera.SetOrthographic (!camera.Orthographic ());
       if (actions.resetCamera)
         camera.ResetView ();
       if (actions.labLightChanged)
@@ -797,10 +959,31 @@ main (int argc, char **argv)
         }
       if (actions.fpsChanged)
         SetTargetFPS (settings.fps);
+      if (actions.vsyncChanged)
+        {
+          if (settings.vsync)
+            SetWindowState (FLAG_VSYNC_HINT);
+          else
+            ClearWindowState (FLAG_VSYNC_HINT);
+        }
       if (actions.fullscreenChanged)
         {
           ToggleBorderlessWindowed ();
           state.fullscreen = !state.fullscreen;
+        }
+      // Back in a window (or a new size picked there): use the chosen size,
+      // centered on the monitor
+      if ((actions.fullscreenChanged || actions.windowSizeChanged)
+          && !state.fullscreen)
+        {
+          const int monitor = GetCurrentMonitor ();
+          const Vector2 monitorPos = GetMonitorPosition (monitor);
+          SetWindowSize (settings.width, settings.height);
+          SetWindowPosition (
+              static_cast<int> (monitorPos.x)
+                  + std::max (GetMonitorWidth (monitor) - settings.width, 0) / 2,
+              static_cast<int> (monitorPos.y)
+                  + std::max (GetMonitorHeight (monitor) - settings.height, 0) / 2);
         }
       if (actions.saveSettings)
         {
@@ -818,6 +1001,7 @@ main (int argc, char **argv)
     }
 
   world.reset ();
+  viewCube.Unload ();
   lab.Unload ();
   post.Unload ();
   cells.Unload ();
