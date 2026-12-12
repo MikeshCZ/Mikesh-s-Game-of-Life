@@ -25,7 +25,7 @@ main ()
       = { 1280, 720, 60,  false, true, true, 5,   1,  true, 10, 0,
           170,  170, 255, 140,   100,  80,   130, 60, 60,   60 };
 
-  // Startup will chekc if the settings file exist, if not create new one with
+  // Startup will check if the settings file exist, if not create new one with
   // default values
   settings.Startup ();
 

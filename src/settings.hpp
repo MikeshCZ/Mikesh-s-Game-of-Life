@@ -30,6 +30,8 @@ struct Settings
   int edgeColorG;
   int edgeColorB;
   
+  // Startup will check if the settings file exist, if not create new one with
+  // default values
   void Startup();
   // Save settings to file
   void SaveSettings (const string &filename);
