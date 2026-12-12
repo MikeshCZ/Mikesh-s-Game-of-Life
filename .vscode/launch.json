@@ -35,7 +35,7 @@
             "preLaunchTask": "build debug"
         },
         {
-            "name": "Run Release",
+            "name": "Release",
             "type": "cppdbg",
             "request": "launch",
             "program": "${workspaceFolder}/bin/Release/${workspaceFolderBasename}.exe",
