@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <raylib.h>
 #include <raymath.h>
@@ -113,6 +114,8 @@ struct DevOptions
   bool showMenu = false;
   int tab = 0;
   bool paintDemo = false;
+  bool cinematic = false;
+  bool noHud = false;
   int resize = 0; // apply this grid size after one second
   bool xray = false;
   float bloom = -1.0f;
@@ -174,6 +177,10 @@ ParseArguments (int argc, char **argv)
         o.showHelp = true;
       else if (arg == "--paint-demo")
         o.paintDemo = true;
+      else if (arg == "--cinematic")
+        o.cinematic = true;
+      else if (arg == "--no-hud")
+        o.noHud = true;
       else if (arg == "--resize" && hasValue)
         o.resize = std::atoi (argv[++i]);
       else if (arg == "--menu" && hasValue)
@@ -367,6 +374,9 @@ main (int argc, char **argv)
                       dev.pitch < 999.0f ? dev.pitch : -0.38f);
   if (dev.fly)
     camera.SetMode (ViewMode::Fly);
+  if (dev.cinematic)
+    camera.SetMode (ViewMode::Cinematic);
+  state.hudHidden = dev.noHud;
 
   Ui ui;
   ui.Init ();
@@ -433,6 +443,8 @@ main (int argc, char **argv)
             }
           if (IsKeyPressed (KEY_F1))
             state.helpOpen = !state.helpOpen;
+          if (IsKeyPressed (KEY_F2))
+            state.hudHidden = !state.hudHidden;
           if (IsKeyPressed (KEY_SPACE))
             actions.toggleRun = true;
           if (IsKeyPressed (KEY_N))
@@ -499,7 +511,7 @@ main (int argc, char **argv)
               actions.filterChanged = true;
             }
           if (IsKeyPressed (KEY_V))
-            actions.cameraMode = true;
+            actions.cameraMode = (static_cast<int> (camera.Mode ()) + 1) % 3;
           if (IsKeyPressed (KEY_O))
             actions.autoRotate = true;
           if (IsKeyPressed (KEY_H))
@@ -545,6 +557,7 @@ main (int argc, char **argv)
       if (world->TakeFacesChanged ())
         {
           cells.Upload (world->Faces ());
+          cells.UploadLod (world->LodFaces (), world->LodFactor ());
           cellLights.SetEmission (world->GetEmission (), cells.Palette (),
                                   cells.Glow (), GridOrigin, cells.CellSize (),
                                   world->Size (), settings.cellLightStrength);
@@ -612,15 +625,16 @@ main (int argc, char **argv)
           BeginMode3D (view);
           rlMultMatrixf (MatrixToFloatV (MatrixScale (1.0f, -1.0f, 1.0f)).v);
           rlSetCullFace (RL_CULL_FACE_FRONT);
+          // The reflection is blurry: the coarse cells are enough
           if (!state.xray)
-            cells.Draw (mirroredCamera, renderParams);
+            cells.Draw (mirroredCamera, renderParams, true);
           labFrame.reflectionPass = true;
           labFrame.cameraPosition = mirroredCamera;
           labFrame.targetWidth = post.ReflectionWidth ();
           labFrame.targetHeight = post.ReflectionHeight ();
           lab.Draw (labFrame);
           if (state.xray)
-            cells.Draw (mirroredCamera, renderParams);
+            cells.Draw (mirroredCamera, renderParams, true);
           rlDrawRenderBatchActive ();
           rlSetCullFace (RL_CULL_FACE_BACK);
           EndMode3D ();
@@ -741,8 +755,8 @@ main (int argc, char **argv)
         world->SetAllFaces (settings.cellGap > 0.001f);
       if (actions.transitionsChanged)
         world->SetTransitions (settings.transitions);
-      if (actions.cameraMode)
-        camera.ToggleMode ();
+      if (actions.cameraMode >= 0)
+        camera.SetMode (static_cast<ViewMode> (actions.cameraMode));
       if (actions.autoRotate)
         camera.ToggleAutoRotate ();
       if (actions.resetCamera)

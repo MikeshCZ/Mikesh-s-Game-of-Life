@@ -13,6 +13,8 @@ constexpr float SpawnDuration = 0.6f;
 World::World (int size, const Rule &rule, ThreadPool &pool)
     : pool (pool), automaton (size), rule (rule)
 {
+  // Reflections are blurry and half resolution: about 64^3 is plenty
+  lodFactor = automaton.Size () >= 128 ? automaton.Size () / 64 : 1;
   Rebuild (PreviousState::Same);
 }
 
@@ -92,6 +94,8 @@ World::Launch ()
     auto start = std::chrono::steady_clock::now ();
     automaton.Step (ruleCopy, wrap, pool);
     automaton.ExtractFaces (jobFaces, jobQuery, pool, &jobEmission);
+    if (lodFactor > 1)
+      automaton.ExtractLodFaces (jobLodFaces, lodFactor, jobQuery, pool);
     jobShown = automaton.Cells ();
     auto end = std::chrono::steady_clock::now ();
     jobMs = std::chrono::duration<float, std::milli> (end - start).count ();
@@ -102,7 +106,8 @@ void
 World::Collect ()
 {
   job.get ();
-  faces.swap (jobFaces);
+  std::swap (faces, jobFaces);
+  std::swap (lodFaces, jobLodFaces);
   std::swap (emission, jobEmission);
   shown.swap (jobShown);
   stats = automaton.Stats ();
@@ -130,6 +135,8 @@ World::Rebuild (PreviousState previous)
   FaceQuery rebuildQuery = query;
   rebuildQuery.previous = previous;
   automaton.ExtractFaces (faces, rebuildQuery, pool, &emission);
+  if (lodFactor > 1)
+    automaton.ExtractLodFaces (lodFaces, lodFactor, rebuildQuery, pool);
   shown = automaton.Cells ();
   stats = automaton.Stats ();
   facesChanged = true;

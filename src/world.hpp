@@ -30,6 +30,8 @@ class World
 {
 public:
   World (int size, const Rule &rule, ThreadPool &pool);
+  World (const World &) = delete;
+  World &operator= (const World &) = delete;
   ~World ();
 
   // Advance timers, collect finished generations and start new ones
@@ -78,7 +80,11 @@ public:
   // --- Render data ---
   // True once after the face list changed
   bool TakeFacesChanged ();
-  const std::vector<FaceInstance> &Faces () const { return faces; }
+  const FaceList &Faces () const { return faces; }
+  // Coarse faces for the floor reflection (only for grids of 128 and more,
+  // otherwise LodFactor () is 1 and the list is empty)
+  const FaceList &LodFaces () const { return lodFaces; }
+  int LodFactor () const { return lodFactor; }
   const Emission &GetEmission () const { return emission; }
   // 0 right after a new generation arrived, 1 when the transition is done
   float TransitionProgress () const;
@@ -121,8 +127,11 @@ private:
 
   std::future<void> job;              // background generation
   float jobMs = 0.0f;                 // written by the job
-  std::vector<FaceInstance> faces;    // shown by the renderer
-  std::vector<FaceInstance> jobFaces; // written by the job
+  FaceList faces;                     // shown by the renderer
+  FaceList jobFaces;                  // written by the job
+  FaceList lodFaces;                  // coarse version for reflections
+  FaceList jobLodFaces;               // written by the job
+  int lodFactor = 1;
   Emission emission;                  // light of the shown faces
   Emission jobEmission;               // written by the job
   std::vector<uint8_t> shown;         // copy of the shown generation

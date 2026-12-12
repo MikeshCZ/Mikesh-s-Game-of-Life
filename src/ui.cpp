@@ -37,13 +37,14 @@ const char *HelpLeft[] = {
 
 const char *HelpRight[] = {
   "CAMERA",
-  "[V]  Orbit / free flight",
+  "[V]  Orbit / flight / cinematic",
   "[RIGHT MOUSE]  Look around / rotate",
   "[MIDDLE MOUSE]  Pan (orbit)",
   "[WHEEL]  Zoom / flight speed",
   "[W A S D]  Fly, [E] [Q] up / down",
   "[SHIFT] / [CTRL]  Faster / slower",
   "[O]  Auto rotation, [H] reset view",
+  "[F2]  Hide the interface",
   "",
   "LOOK INSIDE",
   "[X]  X-ray view",
@@ -179,6 +180,8 @@ Ui::PanelBounds () const
 bool
 Ui::WantsMouse (Vector2 mouse, const UiState &state) const
 {
+  if (state.hudHidden)
+    return false;
   if (dragHelp)
     return true;
   if (state.menuOpen && CheckCollisionPointRec (mouse, PanelBounds ()))
@@ -200,6 +203,11 @@ Ui::Draw (UiState &state, Settings &settings, const UiInfo &info,
 {
   if (state.messageTime > 0.0f)
     state.messageTime -= GetFrameTime ();
+  if (state.hudHidden)
+    {
+      presetEdit = ruleTextEdit = statesEdit = false;
+      return;
+    }
 
   DrawHud (state, info);
   if (state.menuOpen)
@@ -263,7 +271,9 @@ Ui::DrawHud (const UiState &state, const UiInfo &info)
                  "RULE %s  %s   |   GRID %d^3   |   CAMERA %s%s   |   %s%s   |"
                  "   SECTION %s   |   STEP %.1f MS   |   FACES %s",
                  ruleName.c_str (), rule.ToString ().c_str (), world.Size (),
-                 info.camera->Mode () == ViewMode::Orbit ? "ORBIT" : "FLIGHT",
+                 info.camera->Mode () == ViewMode::Orbit ? "ORBIT"
+                 : info.camera->Mode () == ViewMode::Fly ? "FLIGHT"
+                                                          : "CINEMATIC",
                  info.camera->AutoRotate ()
                          && info.camera->Mode () == ViewMode::Orbit
                      ? " (AUTO)"
@@ -639,12 +649,12 @@ Ui::DrawViewTab (Layout &l, UiState &state, Settings &settings,
 
   Heading (l, "CAMERA");
   Rectangle r = l.Row (24.0f);
-  int mode = camera.Mode () == ViewMode::Orbit ? 0 : 1;
+  int mode = static_cast<int> (camera.Mode ());
   int modeBefore = mode;
-  GuiToggleGroup ({ r.x, r.y, (r.width - 4.0f) / 2.0f, r.height },
-                  "ORBIT;FREE FLIGHT", &mode);
+  GuiToggleGroup ({ r.x, r.y, (r.width - 8.0f) / 3.0f, r.height },
+                  "ORBIT;FLIGHT;CINEMATIC", &mode);
   if (mode != modeBefore)
-    actions.cameraMode = true;
+    actions.cameraMode = mode;
   r = l.Row (24.0f);
   bool autoRotate = camera.AutoRotate ();
   GuiCheckBox ({ r.x, r.y + 4, 16, 16 }, "AUTO ROTATE", &autoRotate);

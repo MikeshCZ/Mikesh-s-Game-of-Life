@@ -39,20 +39,38 @@ public:
   const std::vector<Vector3> &Palette () const { return palette; }
   const std::vector<float> &Glow () const { return glow; }
 
-  void Upload (const std::vector<FaceInstance> &faces);
-  // Must be called between BeginMode3D and EndMode3D
-  void Draw (Vector3 cameraPosition, const CellRenderParams &params);
+  // Faces of the full grid and (optionally) a coarse level of detail where
+  // one cell covers lodFactor^3 cells
+  void Upload (const FaceList &faces);
+  void UploadLod (const FaceList &faces, int lodFactor);
+  // Must be called between BeginMode3D and EndMode3D. useLod draws the
+  // coarse faces (when there are any).
+  void Draw (Vector3 cameraPosition, const CellRenderParams &params,
+             bool useLod = false);
 
-  size_t FaceCount () const { return count; }
+  size_t FaceCount () const { return main.count; }
 
 private:
-  void CreateBuffer (size_t faces);
+  // GPU copy of a FaceList
+  struct InstanceBuffer
+  {
+    unsigned int vao = 0;
+    unsigned int vbo = 0;
+    size_t capacity = 0; // in faces
+    size_t count = 0;
+    size_t offsets[7] = {};
+  };
+  static void CreateBuffer (InstanceBuffer &buffer, size_t faces);
+  static void UploadBuffer (InstanceBuffer &buffer, const FaceList &faces);
+  static void DestroyBuffer (InstanceBuffer &buffer);
+  // Point the instance attributes at the faces starting at `first`
+  static void BindRange (const InstanceBuffer &buffer, size_t first);
 
   Shader shader{};
-  unsigned int vao = 0;
-  unsigned int vbo = 0;
-  size_t capacity = 0; // in faces
-  size_t count = 0;
+  InstanceBuffer main;
+  InstanceBuffer lod;
+  int lodFactor = 1;
+  int gridSize = 1;
 
   float cellSize = 1.0f;
   Vector3 gridOrigin{ 0, 0, 0 };

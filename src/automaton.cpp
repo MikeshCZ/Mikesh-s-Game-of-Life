@@ -1,5 +1,6 @@
 #include "automaton.hpp"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <mutex>
@@ -257,12 +258,18 @@ Automaton::RecountStats (ThreadPool &pool)
   stats.dying = dyingTotal;
 }
 
-void
-Automaton::ExtractFaces (std::vector<FaceInstance> &out,
-                         const FaceQuery &query, ThreadPool &pool,
-                         Emission *emission) const
+namespace
 {
-  const int size = n;
+// Face extraction on any grid of cell states (the full grid or a coarse
+// level of detail). previousEmpty: everything grows from nothing.
+void
+ExtractGridFaces (const uint8_t *current, const uint8_t *previous,
+                  bool previousEmpty, int size, const FaceQuery &query,
+                  ThreadPool &pool, FaceList &out, Emission *emission)
+{
+  auto index = [size] (int x, int y, int z) -> size_t {
+    return (static_cast<size_t> (z) * size + y) * size + x;
+  };
   const CellFilter filter = query.filter;
   auto stateVisible = [filter] (uint8_t s) -> bool {
     switch (filter)
@@ -296,13 +303,8 @@ Automaton::ExtractFaces (std::vector<FaceInstance> &out,
     return c >= keepFrom && c <= keepTo;
   };
 
-  // Previous generation
-  const PreviousState previousMode = query.previous;
-  const uint8_t *current = cells.data ();
-  const uint8_t *previous
-      = previousMode == PreviousState::LastStep ? next.data () : current;
-  auto previousAt = [previousMode, previous] (size_t i) -> uint8_t {
-    return previousMode == PreviousState::Empty ? 0 : previous[i];
+  auto previousAt = [previousEmpty, previous] (size_t i) -> uint8_t {
+    return previousEmpty ? 0 : previous[i];
   };
 
   const bool allFaces = query.allFaces;
@@ -322,7 +324,7 @@ Automaton::ExtractFaces (std::vector<FaceInstance> &out,
     if (x < 0 || y < 0 || z < 0 || x >= size || y >= size || z >= size
         || !inSection (x, y, z))
       return 0;
-    return stateVisible (cells[Index (x, y, z)]) ? 1 : 0;
+    return stateVisible (current[index (x, y, z)]) ? 1 : 0;
   };
 
   // Classic voxel ambient occlusion: for every corner of the face look at
@@ -360,8 +362,10 @@ Automaton::ExtractFaces (std::vector<FaceInstance> &out,
       emission->data.assign (blockCount, EmissionBlock{});
     }
 
-  // One output list per z slice keeps the result deterministic
+  // One output list per z slice keeps the result deterministic, plus the
+  // number of faces of each direction in the slice
   std::vector<std::vector<FaceInstance> > slices (size);
+  std::vector<std::array<size_t, 6> > sliceCounts (size);
 
   pool.ParallelFor (size, [&] (int begin, int end) {
     std::vector<EmissionBlock> localEmission;
@@ -371,10 +375,12 @@ Automaton::ExtractFaces (std::vector<FaceInstance> &out,
     for (int z = begin; z < end; z++)
       {
         std::vector<FaceInstance> &list = slices[z];
+        std::array<size_t, 6> &counts = sliceCounts[z];
+        counts.fill (0);
         for (int y = 0; y < size; y++)
           for (int x = 0; x < size; x++)
             {
-              const size_t i = Index (x, y, z);
+              const size_t i = index (x, y, z);
               const bool kept = inSection (x, y, z);
               const uint8_t s = current[i];
               const uint8_t p = previousAt (i);
@@ -396,7 +402,7 @@ Automaton::ExtractFaces (std::vector<FaceInstance> &out,
                   if (nx >= 0 && ny >= 0 && nz >= 0 && nx < size
                       && ny < size && nz < size && inSection (nx, ny, nz))
                     {
-                      size_t ni = Index (nx, ny, nz);
+                      size_t ni = index (nx, ny, nz);
                       v = stateVisible (current[ni])
                           && stateVisible (previousAt (ni));
                     }
@@ -429,6 +435,7 @@ Automaton::ExtractFaces (std::vector<FaceInstance> &out,
                       face.face = static_cast<uint8_t> (d);
                       face.ao = ambientOcclusion (x, y, z, d);
                       list.push_back (face);
+                      counts[d]++;
                       if (block)
                         {
                           block->faces[s]++;
@@ -451,8 +458,8 @@ Automaton::ExtractFaces (std::vector<FaceInstance> &out,
             const EmissionBlock &src = localEmission[b];
             if (src.total == 0)
               continue;
-            for (int s = 0; s < Rule::MaxStates; s++)
-              dst.faces[s] += src.faces[s];
+            for (int st = 0; st < Rule::MaxStates; st++)
+              dst.faces[st] += src.faces[st];
             for (int a = 0; a < 3; a++)
               dst.sum[a] += src.sum[a];
             dst.total += src.total;
@@ -460,11 +467,105 @@ Automaton::ExtractFaces (std::vector<FaceInstance> &out,
       }
   });
 
-  size_t total = 0;
-  for (const auto &slice : slices)
-    total += slice.size ();
-  out.clear ();
-  out.reserve (total);
-  for (const auto &slice : slices)
-    out.insert (out.end (), slice.begin (), slice.end ());
+  // Group the faces by direction (so the renderer can skip directions that
+  // face away from the camera): offsets of every (direction, slice) range
+  std::array<size_t, 6> totals{};
+  for (const auto &counts : sliceCounts)
+    for (int d = 0; d < 6; d++)
+      totals[d] += counts[d];
+  out.offsets[0] = 0;
+  for (int d = 0; d < 6; d++)
+    out.offsets[d + 1] = out.offsets[d] + totals[d];
+  std::vector<std::array<size_t, 6> > sliceStart (size);
+  {
+    std::array<size_t, 6> running{};
+    for (int d = 0; d < 6; d++)
+      running[d] = out.offsets[d];
+    for (int z = 0; z < size; z++)
+      {
+        sliceStart[z] = running;
+        for (int d = 0; d < 6; d++)
+          running[d] += sliceCounts[z][d];
+      }
+  }
+  out.faces.resize (out.offsets[6]);
+  pool.ParallelFor (size, [&] (int begin, int end) {
+    for (int z = begin; z < end; z++)
+      {
+        std::array<size_t, 6> position = sliceStart[z];
+        for (const FaceInstance &face : slices[z])
+          out.faces[position[face.face]++] = face;
+      }
+  });
+}
+}
+
+void
+Automaton::ExtractFaces (FaceList &out, const FaceQuery &query,
+                         ThreadPool &pool, Emission *emission) const
+{
+  const uint8_t *previous
+      = query.previous == PreviousState::LastStep ? next.data () : cells.data ();
+  ExtractGridFaces (cells.data (), previous,
+                    query.previous == PreviousState::Empty, n, query, pool,
+                    out, emission);
+}
+
+void
+Automaton::ExtractLodFaces (FaceList &out, int factor, const FaceQuery &query,
+                            ThreadPool &pool) const
+{
+  factor = std::max (1, factor);
+  const int lodSize = (n + factor - 1) / factor;
+  std::vector<uint8_t> lod (static_cast<size_t> (lodSize) * lodSize * lodSize, 0);
+
+  // Same visibility rules as the full grid
+  const Section &section = query.section;
+  const int axis = std::clamp (section.axis, 0, 2);
+  int keepFrom = 0;
+  int keepTo = n - 1;
+  if (section.mode == SectionMode::Cut)
+    keepTo = std::clamp (section.position, 0, n - 1);
+  else if (section.mode == SectionMode::Slice)
+    {
+      keepFrom = std::clamp (section.position, 0, n - 1);
+      keepTo = std::min (n - 1, keepFrom + std::max (1, section.thickness) - 1);
+    }
+  const CellFilter filter = query.filter;
+
+  // A block takes the most prominent visible state inside it: alive first,
+  // otherwise the freshest dying state
+  pool.ParallelFor (lodSize, [&] (int begin, int end) {
+    for (int bz = begin; bz < end; bz++)
+      for (int by = 0; by < lodSize; by++)
+        for (int bx = 0; bx < lodSize; bx++)
+          {
+            uint8_t best = 0;
+            for (int z = bz * factor; z < std::min (n, (bz + 1) * factor); z++)
+              for (int y = by * factor; y < std::min (n, (by + 1) * factor); y++)
+                for (int x = bx * factor; x < std::min (n, (bx + 1) * factor);
+                     x++)
+                  {
+                    uint8_t s = cells[Index (x, y, z)];
+                    if (s == 0)
+                      continue;
+                    if (filter == CellFilter::AliveOnly && s != 1)
+                      continue;
+                    if (filter == CellFilter::DyingOnly && s < 2)
+                      continue;
+                    int c = axis == 0 ? x : (axis == 1 ? y : z);
+                    if (c < keepFrom || c > keepTo)
+                      continue;
+                    if (s == 1 || best == 0 || (best != 1 && s < best))
+                      best = s;
+                  }
+            lod[(static_cast<size_t> (bz) * lodSize + by) * lodSize + bx] = best;
+          }
+  });
+
+  FaceQuery lodQuery;
+  lodQuery.allFaces = false;
+  lodQuery.previous = PreviousState::Same;
+  ExtractGridFaces (lod.data (), lod.data (), false, lodSize, lodQuery, pool,
+                    out, nullptr);
 }

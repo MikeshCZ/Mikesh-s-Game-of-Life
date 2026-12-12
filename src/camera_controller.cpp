@@ -22,7 +22,98 @@ CameraController::Setup (Vector3 center, float size)
   sceneCenter = center;
   sceneSize = size;
   flySpeed = size * 0.35f;
+  BuildCinematicPath ();
   ResetView ();
+}
+
+void
+CameraController::BuildCinematicPath ()
+{
+  // Key points relative to the scene (center + offset * size): a wide shot,
+  // low over the glossy floor, around the cube, high above it, a close pass
+  struct Key
+  {
+    Vector3 eye;
+    Vector3 target;
+  };
+  static const Key keys[] = {
+    { { 1.80f, 0.15f, 1.60f }, { 0.0f, 0.00f, 0.0f } },
+    { { 1.25f, -0.47f, 1.85f }, { 0.0f, -0.10f, 0.0f } },
+    { { -0.60f, -0.50f, 1.75f }, { 0.0f, -0.05f, 0.0f } },
+    { { -1.75f, -0.10f, 0.60f }, { 0.0f, 0.00f, 0.0f } },
+    { { -1.30f, 0.80f, -1.10f }, { 0.0f, -0.10f, 0.0f } },
+    { { 0.30f, 1.05f, -0.40f }, { 0.0f, 0.00f, 0.05f } },
+    { { 1.15f, 0.50f, -1.15f }, { 0.0f, 0.00f, 0.0f } },
+    { { 0.78f, 0.02f, 0.55f }, { 0.0f, 0.05f, 0.0f } },
+    { { 1.55f, -0.30f, 1.05f }, { 0.0f, 0.00f, 0.0f } },
+  };
+  pathEyes.clear ();
+  pathTargets.clear ();
+  for (const Key &k : keys)
+    {
+      pathEyes.push_back (Vector3Add (sceneCenter, Vector3Scale (k.eye, sceneSize)));
+      pathTargets.push_back (
+          Vector3Add (sceneCenter, Vector3Scale (k.target, sceneSize)));
+    }
+  // Segment lengths for (almost) constant speed
+  pathLengths.assign (1, 0.0f);
+  const size_t count = pathEyes.size ();
+  for (size_t i = 0; i < count; i++)
+    {
+      float length = Vector3Distance (pathEyes[i], pathEyes[(i + 1) % count]);
+      pathLengths.push_back (pathLengths.back () + length);
+    }
+  // A full loop in about 75 seconds
+  pathSpeed = pathLengths.back () / 75.0f;
+}
+
+namespace
+{
+Vector3
+CatmullRom (Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, float t)
+{
+  float t2 = t * t;
+  float t3 = t2 * t;
+  auto axis = [&] (float a, float b, float c, float d) {
+    return 0.5f * (2.0f * b + (-a + c) * t + (2.0f * a - 5.0f * b + 4.0f * c - d) * t2
+                   + (-a + 3.0f * b - 3.0f * c + d) * t3);
+  };
+  return { axis (p0.x, p1.x, p2.x, p3.x), axis (p0.y, p1.y, p2.y, p3.y),
+           axis (p0.z, p1.z, p2.z, p3.z) };
+}
+}
+
+void
+CameraController::CinematicPose (float distance, Vector3 &eye,
+                                 Vector3 &target) const
+{
+  const int count = static_cast<int> (pathEyes.size ());
+  const float total = pathLengths.back ();
+  distance = std::fmod (distance, total);
+  if (distance < 0.0f)
+    distance += total;
+  int segment = 0;
+  while (segment < count - 1 && pathLengths[segment + 1] < distance)
+    segment++;
+  float length = pathLengths[segment + 1] - pathLengths[segment];
+  float t = length > 0.0f ? (distance - pathLengths[segment]) / length : 0.0f;
+  auto at = [&] (const std::vector<Vector3> &points, int offset) {
+    return points[(segment + offset + count) % count];
+  };
+  eye = CatmullRom (at (pathEyes, -1), at (pathEyes, 0), at (pathEyes, 1),
+                    at (pathEyes, 2), t);
+  target = CatmullRom (at (pathTargets, -1), at (pathTargets, 0),
+                       at (pathTargets, 1), at (pathTargets, 2), t);
+}
+
+void
+CameraController::AdoptPose (Vector3 eye, Vector3 target)
+{
+  Vector3 dir = Vector3Normalize (Vector3Subtract (target, eye));
+  pitch = std::asin (std::clamp (dir.y, -1.0f, 1.0f));
+  yaw = std::atan2 (dir.z, dir.x);
+  position = eye;
+  velocity = { 0, 0, 0 };
 }
 
 void
@@ -76,6 +167,8 @@ CameraController::Forward () const
 Vector3
 CameraController::Position () const
 {
+  if (mode == ViewMode::Cinematic)
+    return cinematicEye;
   if (mode == ViewMode::Orbit)
     {
       return Vector3Subtract (pivot,
@@ -89,9 +182,11 @@ CameraController::GetCamera () const
 {
   Camera3D camera{};
   camera.position = Position ();
-  camera.target = Vector3Add (camera.position, Forward ());
+  camera.target = mode == ViewMode::Cinematic
+                      ? cinematicTarget
+                      : Vector3Add (camera.position, Forward ());
   camera.up = { 0.0f, 1.0f, 0.0f };
-  camera.fovy = fovy;
+  camera.fovy = mode == ViewMode::Cinematic ? 50.0f : fovy;
   camera.projection = CAMERA_PERSPECTIVE;
   return camera;
 }
@@ -103,14 +198,39 @@ CameraController::SetMode (ViewMode newMode)
     {
       return;
     }
-  if (newMode == ViewMode::Fly)
+  if (mode == ViewMode::Cinematic)
+    {
+      // Continue from where the flight is now
+      AdoptPose (cinematicEye, cinematicTarget);
+    }
+  if (newMode == ViewMode::Cinematic)
+    {
+      // Start at the key point nearest to the current eye and blend in
+      Camera3D current = GetCamera ();
+      blendEye = current.position;
+      blendTarget = current.target;
+      blend = 0.0f;
+      float best = 1e30f;
+      for (size_t i = 0; i < pathEyes.size (); i++)
+        {
+          float d = Vector3Distance (pathEyes[i], current.position);
+          if (d < best)
+            {
+              best = d;
+              pathDistance = pathLengths[i];
+            }
+        }
+      cinematicEye = blendEye;
+      cinematicTarget = blendTarget;
+    }
+  else if (newMode == ViewMode::Fly)
     {
       // Keep the exact view, just start flying from the orbit eye
       position = Position ();
       distance = EffectiveDistance ();
       velocity = { 0, 0, 0 };
     }
-  else
+  else if (mode != ViewMode::Cinematic || newMode == ViewMode::Orbit)
     {
       // Orbit around the point we are looking at, at the distance of the
       // scene center, so the view does not jump
@@ -124,7 +244,50 @@ CameraController::SetMode (ViewMode newMode)
 void
 CameraController::ToggleMode ()
 {
-  SetMode (mode == ViewMode::Orbit ? ViewMode::Fly : ViewMode::Orbit);
+  switch (mode)
+    {
+    case ViewMode::Orbit:
+      SetMode (ViewMode::Fly);
+      break;
+    case ViewMode::Fly:
+      SetMode (ViewMode::Cinematic);
+      break;
+    default:
+      SetMode (ViewMode::Orbit);
+      break;
+    }
+}
+
+void
+CameraController::UpdateCinematic (float dt, bool mouse, bool keyboard)
+{
+  // Any attempt to steer hands the camera over to free flight
+  bool steer = (mouse && IsMouseButtonPressed (MOUSE_BUTTON_RIGHT))
+               || (keyboard
+                   && (IsKeyDown (KEY_W) || IsKeyDown (KEY_A) || IsKeyDown (KEY_S)
+                       || IsKeyDown (KEY_D) || IsKeyDown (KEY_E)
+                       || IsKeyDown (KEY_Q)));
+  if (steer)
+    {
+      SetMode (ViewMode::Fly);
+      return;
+    }
+
+  pathDistance += pathSpeed * dt;
+  Vector3 eye;
+  Vector3 target;
+  CinematicPose (pathDistance, eye, target);
+  if (blend < 1.0f)
+    {
+      blend = std::min (blend + dt / 2.5f, 1.0f);
+      float t = blend * blend * (3.0f - 2.0f * blend);
+      eye = Vector3Lerp (blendEye, eye, t);
+      target = Vector3Lerp (blendTarget, target, t);
+    }
+  if (hasBounds)
+    eye = Vector3Clamp (eye, boundsMin, boundsMax);
+  cinematicEye = eye;
+  cinematicTarget = target;
 }
 
 void
@@ -171,7 +334,11 @@ CameraController::Update (float dt, bool mouseAllowed, bool keyboardAllowed,
     }
   float wheel = (mouseAllowed && wheelAllowed) ? GetMouseWheelMove () : 0.0f;
 
-  if (mode == ViewMode::Orbit)
+  if (mode == ViewMode::Cinematic)
+    {
+      UpdateCinematic (dt, mouseAllowed, keyboardAllowed);
+    }
+  else if (mode == ViewMode::Orbit)
     {
       UpdateOrbit (dt, mouseDelta, wheel, mouseAllowed);
     }

@@ -88,6 +88,15 @@ struct FaceInstance
 };
 static_assert (sizeof (FaceInstance) == 8, "FaceInstance must be 8 bytes");
 
+// Visible faces grouped by direction: the faces with direction d are
+// faces[offsets[d] .. offsets[d + 1])
+struct FaceList
+{
+  std::vector<FaceInstance> faces;
+  size_t offsets[7] = {};
+  size_t Size () const { return faces.size (); }
+};
+
 // Cubic grid of size^3 cells running a multi-state 3D cellular automaton
 class Automaton
 {
@@ -116,8 +125,12 @@ public:
   // both the cell and its neighbour are visible in the previous and in the
   // current generation, so growing and shrinking cells stay closed.
   // Optionally also sums up the emitted light per block.
-  void ExtractFaces (std::vector<FaceInstance> &out, const FaceQuery &query,
-                     ThreadPool &pool, Emission *emission = nullptr) const;
+  void ExtractFaces (FaceList &out, const FaceQuery &query, ThreadPool &pool,
+                     Emission *emission = nullptr) const;
+  // Coarse version for distant or blurry views (the floor reflection):
+  // blocks of factor^3 cells become one cell. Coordinates are in blocks.
+  void ExtractLodFaces (FaceList &out, int factor, const FaceQuery &query,
+                        ThreadPool &pool) const;
 
   // Raw cell states, index (z * size + y) * size + x
   const std::vector<uint8_t> &Cells () const { return cells; }

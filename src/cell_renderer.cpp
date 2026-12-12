@@ -51,53 +51,76 @@ CellRenderer::Load (const char *vertexShaderPath,
   locSectionAxis = GetShaderLocation (shader, "sectionAxis");
   locSectionPlanes = GetShaderLocation (shader, "sectionPlanes");
 
-  vao = rlLoadVertexArray ();
-  CreateBuffer (1 << 16);
+  CreateBuffer (main, 1 << 16);
+  CreateBuffer (lod, 1 << 12);
   return true;
 }
 
 void
 CellRenderer::Unload ()
 {
-  if (vbo)
-    rlUnloadVertexBuffer (vbo);
-  if (vao)
-    rlUnloadVertexArray (vao);
+  DestroyBuffer (main);
+  DestroyBuffer (lod);
   if (shader.id)
     UnloadShader (shader);
-  vbo = vao = 0;
   shader = {};
 }
 
 void
-CellRenderer::CreateBuffer (size_t faces)
+CellRenderer::DestroyBuffer (InstanceBuffer &buffer)
 {
-  if (vbo)
-    {
-      rlUnloadVertexBuffer (vbo);
-    }
-  capacity = faces;
+  if (buffer.vbo)
+    rlUnloadVertexBuffer (buffer.vbo);
+  if (buffer.vao)
+    rlUnloadVertexArray (buffer.vao);
+  buffer = {};
+}
 
-  const int stride = sizeof (FaceInstance);
-  rlEnableVertexArray (vao);
-  vbo = rlLoadVertexBuffer (nullptr, static_cast<int> (capacity * stride),
-                            true);
-  // Unsigned bytes, read as floats 0..255 in the shader
-  rlSetVertexAttribute (AttributeCell, 4, RL_UNSIGNED_BYTE, false, stride, 0);
+void
+CellRenderer::CreateBuffer (InstanceBuffer &buffer, size_t faces)
+{
+  if (!buffer.vao)
+    {
+      buffer.vao = rlLoadVertexArray ();
+    }
+  if (buffer.vbo)
+    {
+      rlUnloadVertexBuffer (buffer.vbo);
+    }
+  buffer.capacity = faces;
+
+  rlEnableVertexArray (buffer.vao);
+  buffer.vbo = rlLoadVertexBuffer (
+      nullptr, static_cast<int> (buffer.capacity * sizeof (FaceInstance)),
+      true);
   rlEnableVertexAttribute (AttributeCell);
   rlSetVertexAttributeDivisor (AttributeCell, 1);
-  rlSetVertexAttribute (AttributeState, 4, RL_UNSIGNED_BYTE, false, stride,
-                        4);
   rlEnableVertexAttribute (AttributeState);
   rlSetVertexAttributeDivisor (AttributeState, 1);
+  BindRange (buffer, 0);
   rlDisableVertexArray ();
   rlDisableVertexBuffer ();
 }
 
 void
-CellRenderer::SetGrid (int gridSize, float worldSize, Vector3 origin)
+CellRenderer::BindRange (const InstanceBuffer &buffer, size_t first)
 {
-  cellSize = worldSize / static_cast<float> (gridSize);
+  // OpenGL 4.1 has no "base instance", so the attribute pointers move to
+  // the first face of the range instead. Unsigned bytes, read as floats.
+  const int stride = sizeof (FaceInstance);
+  const int offset = static_cast<int> (first * sizeof (FaceInstance));
+  rlEnableVertexBuffer (buffer.vbo);
+  rlSetVertexAttribute (AttributeCell, 4, RL_UNSIGNED_BYTE, false, stride,
+                        offset);
+  rlSetVertexAttribute (AttributeState, 4, RL_UNSIGNED_BYTE, false, stride,
+                        offset + 4);
+}
+
+void
+CellRenderer::SetGrid (int size, float worldSize, Vector3 origin)
+{
+  gridSize = size;
+  cellSize = worldSize / static_cast<float> (size);
   gridOrigin = origin;
 }
 
@@ -127,25 +150,46 @@ CellRenderer::SetPalette (int states)
 }
 
 void
-CellRenderer::Upload (const std::vector<FaceInstance> &faces)
+CellRenderer::UploadBuffer (InstanceBuffer &buffer, const FaceList &faces)
 {
-  count = faces.size ();
-  if (count == 0)
+  buffer.count = faces.Size ();
+  for (int i = 0; i < 7; i++)
+    buffer.offsets[i] = faces.offsets[i];
+  if (buffer.count == 0)
     {
       return;
     }
-  if (count > capacity)
+  if (buffer.count > buffer.capacity)
     {
-      CreateBuffer (std::max (count + count / 2, capacity * 2));
+      CreateBuffer (buffer, std::max (buffer.count + buffer.count / 2,
+                                      buffer.capacity * 2));
     }
-  rlUpdateVertexBuffer (vbo, faces.data (),
-                        static_cast<int> (count * sizeof (FaceInstance)), 0);
+  rlUpdateVertexBuffer (buffer.vbo, faces.faces.data (),
+                        static_cast<int> (buffer.count * sizeof (FaceInstance)),
+                        0);
 }
 
 void
-CellRenderer::Draw (Vector3 cameraPosition, const CellRenderParams &params)
+CellRenderer::Upload (const FaceList &faces)
 {
-  if (count == 0 || !shader.id)
+  UploadBuffer (main, faces);
+}
+
+void
+CellRenderer::UploadLod (const FaceList &faces, int factor)
+{
+  lodFactor = std::max (1, factor);
+  UploadBuffer (lod, faces);
+}
+
+void
+CellRenderer::Draw (Vector3 cameraPosition, const CellRenderParams &params,
+                    bool useLod)
+{
+  useLod = useLod && lodFactor > 1 && lod.count > 0;
+  const InstanceBuffer &buffer = useLod ? lod : main;
+  const float drawCellSize = useLod ? cellSize * lodFactor : cellSize;
+  if (buffer.count == 0 || !shader.id)
     {
       return;
     }
@@ -176,7 +220,7 @@ CellRenderer::Draw (Vector3 cameraPosition, const CellRenderParams &params)
   rlEnableShader (shader.id);
   rlSetUniformMatrix (locMvp, mvp);
   rlSetUniform (locGridOrigin, &gridOrigin, RL_SHADER_UNIFORM_VEC3, 1);
-  rlSetUniform (locCellSize, &cellSize, RL_SHADER_UNIFORM_FLOAT, 1);
+  rlSetUniform (locCellSize, &drawCellSize, RL_SHADER_UNIFORM_FLOAT, 1);
   rlSetUniform (locCellScale, &params.cellScale, RL_SHADER_UNIFORM_FLOAT, 1);
   rlSetUniform (locTransition, &params.transition, RL_SHADER_UNIFORM_FLOAT,
                 1);
@@ -193,9 +237,32 @@ CellRenderer::Draw (Vector3 cameraPosition, const CellRenderParams &params)
   rlSetUniform (locSectionAxis, &params.sectionAxis, RL_SHADER_UNIFORM_INT, 1);
   rlSetUniform (locSectionPlanes, sectionPlanes, RL_SHADER_UNIFORM_VEC2, 1);
 
-  rlEnableVertexArray (vao);
-  rlDrawVertexArrayInstanced (0, 6, static_cast<int> (count));
+  // Faces are grouped by direction. Seen from outside the grid's extent on
+  // an axis, only one of the two directions of that axis can face the
+  // camera, the other group is skipped entirely (about half of the faces).
+  const float extent = cellSize * gridSize;
+  const float camera[3] = { cameraPosition.x, cameraPosition.y,
+                            cameraPosition.z };
+  const float low[3] = { gridOrigin.x, gridOrigin.y, gridOrigin.z };
+  rlEnableVertexArray (buffer.vao);
+  for (int d = 0; d < 6; d++)
+    {
+      size_t first = buffer.offsets[d];
+      size_t count = buffer.offsets[d + 1] - first;
+      if (count == 0)
+        continue;
+      const int axis = d / 2;
+      const bool positive = (d % 2) == 0;
+      bool visible = xray
+                     || (positive ? camera[axis] > low[axis]
+                                  : camera[axis] < low[axis] + extent);
+      if (!visible)
+        continue;
+      BindRange (buffer, first);
+      rlDrawVertexArrayInstanced (0, 6, static_cast<int> (count));
+    }
   rlDisableVertexArray ();
+  rlDisableVertexBuffer ();
   rlDisableShader ();
 
   if (xray)

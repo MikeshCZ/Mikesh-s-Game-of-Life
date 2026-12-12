@@ -1,10 +1,12 @@
 #pragma once
 #include <raylib.h>
+#include <vector>
 
 enum class ViewMode
 {
-  Orbit, // rotate around a pivot point
-  Fly    // free flight (spectator)
+  Orbit,    // rotate around a pivot point
+  Fly,      // free flight (spectator)
+  Cinematic // automatic flight along a path through the laboratory
 };
 
 // Camera input handling for the orbit and free flight modes.
@@ -13,6 +15,8 @@ enum class ViewMode
 //        pans, mouse wheel zooms.
 // Fly:   hold the right mouse button to look around, WASD to move, E/Q up
 //        and down, Shift faster, Ctrl slower, mouse wheel changes the speed.
+// Cinematic: follows a looping spline; moving or looking around takes over
+//        in free flight.
 class CameraController
 {
 public:
@@ -32,6 +36,7 @@ public:
 
   ViewMode Mode () const { return mode; }
   void SetMode (ViewMode newMode);
+  // Orbit -> free flight -> cinematic -> orbit
   void ToggleMode ();
 
   void ToggleAutoRotate () { autoRotate = !autoRotate; }
@@ -61,6 +66,12 @@ private:
   // Orbit distance shortened so the eye stays inside the bounds
   float EffectiveDistance () const;
   void UpdateOrbit (float dt, Vector2 mouseDelta, float wheel, bool mouse);
+  void UpdateCinematic (float dt, bool mouse, bool keyboard);
+  // Point of the cinematic path at the given distance along it
+  void CinematicPose (float distance, Vector3 &eye, Vector3 &target) const;
+  void BuildCinematicPath ();
+  // Leave a camera pose that is not orbit / fly (yaw, pitch and position)
+  void AdoptPose (Vector3 eye, Vector3 target);
   void UpdateFly (float dt, Vector2 mouseDelta, float wheel, bool mouse,
                   bool keyboard);
 
@@ -81,6 +92,18 @@ private:
   Vector3 position{ 0, 0, 0 };
   Vector3 velocity{ 0, 0, 0 };
   float flySpeed = 10.0f;
+
+  // Cinematic path
+  std::vector<Vector3> pathEyes;
+  std::vector<Vector3> pathTargets;
+  std::vector<float> pathLengths; // cumulative, one more than points
+  float pathDistance = 0.0f;      // current position along the path
+  float pathSpeed = 3.0f;         // world units per second
+  float blend = 1.0f;             // 0 -> 1 blend in from the previous view
+  Vector3 blendEye{ 0, 0, 0 };
+  Vector3 blendTarget{ 0, 0, 0 };
+  Vector3 cinematicEye{ 0, 0, 0 };
+  Vector3 cinematicTarget{ 0, 0, 0 };
 
   bool hasBounds = false;
   Vector3 boundsMin{ 0, 0, 0 };

@@ -24,6 +24,7 @@ extern "C" void LoadGuiTheme ();
 struct UiState
 {
   bool menuOpen = false;
+  bool hudHidden = false; // everything hidden (F2), for clean pictures
   int tab = 0;
   bool helpOpen = false;
   bool xray = false;
@@ -54,7 +55,7 @@ struct UiActions
   bool filterChanged = false;
   bool sectionChanged = false;
   bool gapChanged = false;
-  bool cameraMode = false;    // switch orbit / free flight
+  int cameraMode = -1;        // requested ViewMode (index), -1 = keep
   bool autoRotate = false;    // toggle auto rotation
   bool resetCamera = false;
   bool labLightChanged = false;
