@@ -57,6 +57,53 @@
                 "miDebuggerPath": "/usr/bin/gdb"
             },
             "preLaunchTask": "build release"
+        },
+        {
+            // Linux only. Render on the dedicated NVIDIA GPU.
+            // The game does not start on a Linux PC without the NVIDIA driver.
+            "name": "Debug (NVIDIA)",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/bin/Debug/${workspaceFolderBasename}",
+            "args": [],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}/bin/Debug",
+            "environment": [
+                { "name": "__NV_PRIME_RENDER_OFFLOAD", "value": "1" },
+                { "name": "__VK_LAYER_NV_optimus", "value": "NVIDIA_only" },
+                { "name": "__GLX_VENDOR_LIBRARY_NAME", "value": "nvidia" }
+            ],
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "miDebuggerPath": "/usr/bin/gdb",
+            "setupCommands": [
+                {
+                    "description": "Enable pretty-printing for gdb",
+                    "text": "-enable-pretty-printing",
+                    "ignoreFailures": false
+                }
+            ],
+            "preLaunchTask": "build debug"
+        },
+        {
+            // Linux only. Render on the dedicated NVIDIA GPU.
+            // The game does not start on a Linux PC without the NVIDIA driver.
+            "name": "Release (NVIDIA)",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/bin/Release/${workspaceFolderBasename}",
+            "args": [],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}/bin/Release",
+            "environment": [
+                { "name": "__NV_PRIME_RENDER_OFFLOAD", "value": "1" },
+                { "name": "__VK_LAYER_NV_optimus", "value": "NVIDIA_only" },
+                { "name": "__GLX_VENDOR_LIBRARY_NAME", "value": "nvidia" }
+            ],
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "miDebuggerPath": "/usr/bin/gdb",
+            "preLaunchTask": "build release"
         }
     ]
 }
